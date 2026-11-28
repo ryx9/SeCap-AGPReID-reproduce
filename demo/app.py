@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local SeCap app: gallery retrieval, annotated video, and live cameras."""
-import argparse, io, json, re, secrets, shutil, sys, threading, time, traceback
+import argparse, io, json, re, secrets, shutil, subprocess, sys, threading, time, traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -73,11 +73,31 @@ def images(raw,limit=100):
 def fields(body,ctype):
  m=re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))',ctype or '')
  if not m:raise ValueError('Expected a form submission.')
- ans={};b=(m.group(1) or m.group(2)).encode()
+ ans,files={},{}
+ b=(m.group(1) or m.group(2)).encode()
  for part in body.split(b'--'+b):
-  h,sep,v=part.lstrip(b'\r\n').partition(b'\r\n\r\n');n=re.search(rb'name="([^"]+)"',h)
-  if n and sep:ans[n.group(1).decode()]=v.rstrip(b'\r\n')
- return ans
+  part=part.lstrip(b'\r\n')
+  if not part or part.startswith(b'--'):continue
+  h,sep,v=part.partition(b'\r\n\r\n')
+  if not sep:continue
+  if v.endswith(b'\r\n'):v=v[:-2]
+  n=re.search(rb'name="([^"]+)"',h)
+  if not n:continue
+  key=n.group(1).decode('utf-8','replace')
+  fn=re.search(rb'filename="([^"]*)"',h)
+  if fn:
+   name=fn.group(1).decode('utf-8','replace')
+   if name:files.setdefault(key,[]).append((name,v))
+  else:ans[key]=v
+ return ans,files
+def save_uploads(items,dest,limit=None):
+ dest.mkdir(parents=True,exist_ok=True);saved,names=[],{}
+ for idx,(raw_name,data) in enumerate(items):
+  clean=Path(raw_name.replace('\\','/')).name
+  if not clean or Path(clean).suffix.lower() not in EXT:continue
+  target=(dest/f'{idx:04d}_{clean}').resolve();target.write_bytes(data);saved.append(target);names[target]=raw_name
+  if limit and len(saved)>=limit:break
+ return saved,names
 
 def recognize(frame,gallery,model):
  import cv2
@@ -115,9 +135,9 @@ def process(i,live=False):
  import cv2
  j=job(i);j['status']='running';src=int(j['source']) if live and j['source'].isdigit() else j['source'];cap=cv2.VideoCapture(src)
  if not cap.isOpened():j.update(status='failed',error=f'Cannot open source: {src}');j['stop'].set();return
- fps=cap.get(cv2.CAP_PROP_FPS) or 25;w,h=int(cap.get(3)),int(cap.get(4));total=int(cap.get(cv2.CAP_PROP_FRAME_COUNT));writer=None
+ fps=cap.get(cv2.CAP_PROP_FPS) or 25;w,h=int(cap.get(3)),int(cap.get(4));total=int(cap.get(cv2.CAP_PROP_FRAME_COUNT));writer=None;raw_target=target=None
  if not live:
-  target=OUT/'videos'/f'{i}.mp4';target.parent.mkdir(parents=True,exist_ok=True);writer=cv2.VideoWriter(str(target),cv2.VideoWriter_fourcc(*'mp4v'),fps,(w,h));j['output']=str(target)
+  target=OUT/'videos'/f'{i}.mp4';raw_target=OUT/'videos'/f'{i}.raw.mp4';target.parent.mkdir(parents=True,exist_ok=True);writer=cv2.VideoWriter(str(raw_target),cv2.VideoWriter_fourcc(*'mp4v'),fps,(w,h))
  start=time.time();n=0
  try:
   while not j['stop'].is_set():
@@ -132,6 +152,15 @@ def process(i,live=False):
    if live:
     ok,buf=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,85]);j['jpeg']=buf.tobytes() if ok else None
    else:writer.write(frame)
+  if writer:writer.release();writer=None
+  if not live and raw_target and raw_target.is_file():
+   ffmpeg=shutil.which('ffmpeg')
+   if ffmpeg:
+    j['progress']='encoding H.264'
+    subprocess.run([ffmpeg,'-y','-i',str(raw_target),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(target)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    raw_target.unlink(missing_ok=True)
+   else:raw_target.replace(target)
+   j['output']=str(target)
   j['status']='stopped' if j['stop'].is_set() else 'complete'
  except Exception as e:
   traceback.print_exc();j.update(status='failed',error=str(e));j['stop'].set()
@@ -179,18 +208,37 @@ class App(SimpleHTTPRequestHandler):
   return super().do_GET()
  def do_POST(self):
   try:
-   f=self.form()
+   f,uploads=self.form()
    if self.path=='/api/search':
     name=f.get('model',b'cargo').decode().lower();reid=MODELS.get(name)
     if not reid:raise ValueError('Choose CARGO or LAGPeR.')
-    qs=images(f.get('query_path',b'').decode());files,feat=GALLERIES[name].get(f.get('gallery_path',b'').decode(),int(f.get('max_gallery',b'2000')));r=[]
+    max_g=int(f.get('max_gallery',b'2000'));run_dir=OUT/'uploads'/secrets.token_urlsafe(8);names={}
+    q_up,g_up=uploads.get('query_files',[]),uploads.get('gallery_files',[])
+    if q_up:
+     qs,q_names=save_uploads(q_up,run_dir/'query',limit=100);names.update(q_names)
+     if not qs:raise ValueError('Query contains no supported images.')
+    elif f.get('query_path'):qs=images(f.get('query_path',b'').decode())
+    else:raise ValueError('Select at least one query image.')
+    if g_up:
+     gs,g_names=save_uploads(g_up,run_dir/'gallery',limit=max_g);names.update(g_names)
+     if not gs:raise ValueError('Gallery contains no supported images.')
+     files,feat=GALLERIES[name].get(str(run_dir/'gallery'),max_g)
+    elif f.get('gallery_path'):files,feat=GALLERIES[name].get(f.get('gallery_path',b'').decode(),max_g)
+    else:raise ValueError('Select at least one gallery image.')
+    r=[]
     for p,e in reid.paths(qs):
-     s=(e@feat.T).squeeze();idx=reid.torch.argsort(s,descending=True)[:10].tolist();r.append({'query':str(p),'matches':[{'path':str(files[x]),'score':round(float(s[x]),4)} for x in idx]})
+     s=(e@feat.T).squeeze(0);idx=reid.torch.argsort(s,descending=True)[:10].tolist();r.append({'query':names.get(p.resolve(),str(p)),'matches':[{'path':names.get(files[x].resolve(),str(files[x])),'score':round(float(s[x]),4)} for x in idx]})
     return self.reply(200,{'gallery_images':len(files),'results':r})
    if self.path in ('/api/video','/api/live'):
-    sources=[x.strip() for x in f.get('sources',f.get('source',b'')).decode().splitlines() if x.strip()];model=f.get('model',b'cargo').decode().lower()
+    model=f.get('model',b'cargo').decode().lower()
     if model not in MODELS:raise ValueError('Choose CARGO or LAGPeR.')
-    if not sources:raise ValueError('Provide a video path or one camera source per line.')
+    v_up=uploads.get('video_file',[])
+    if v_up and not self.path.endswith('live'):
+     up_dir=OUT/'uploads';up_dir.mkdir(parents=True,exist_ok=True);sources=[]
+     for fn,data in v_up:
+      target=(up_dir/f'{secrets.token_urlsafe(6)}_{Path(fn).name}').resolve();target.write_bytes(data);sources.append(str(target))
+    else:sources=[x.strip() for x in f.get('sources',f.get('source',b'')).decode().splitlines() if x.strip()]
+    if not sources:raise ValueError('Provide one camera source per line.' if self.path.endswith('live') else 'Select a video file.')
     ids=[]
     for src in sources:
      i=new_job(source=src,model=model,tracks={'refs':[]},kind='live' if self.path.endswith('live') else 'video');ids.append(i);threading.Thread(target=process,args=(i,self.path.endswith('live')),daemon=True).start()

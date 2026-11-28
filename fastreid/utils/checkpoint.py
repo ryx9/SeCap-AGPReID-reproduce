@@ -213,7 +213,10 @@ class Checkpointer(object):
                 the checkpointer dict["model"] must be a dict which maps strings
                 to torch.Tensor or numpy arrays.
         """
-        return torch.load(f, map_location=torch.device("cpu"))
+        # These project checkpoints include training metadata serialized by
+        # older PyTorch releases.  Newer PyTorch defaults to weights_only=True,
+        # which rejects that trusted local metadata before model weights load.
+        return torch.load(f, map_location=torch.device("cpu"), weights_only=False)
 
     def _load_model(self, checkpoint: Any):
         """

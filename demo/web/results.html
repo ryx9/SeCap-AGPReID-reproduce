@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Results reproduced for the SeCap aerial-ground person re-identification project.">
+    <title>SeCap | Reproduced Results</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">SeCap <span>Re-ID</span></a>
+      <nav aria-label="Main navigation">
+        <a href="/">Live demo</a>
+        <a class="active" href="/results.html">Reproduced results</a>
+      </nav>
+    </header>
+    <main>
+      <section class="results-hero">
+        <p class="eyebrow">EXPERIMENT RECORD</p>
+        <h1>What was reproduced.</h1>
+        <p class="lede">Two independent SeCap training runs were recorded from the supplied artifacts: CARGO and LAGPeR. Values below are the best-checkpoint evaluations, not a cross-dataset leaderboard.</p>
+      </section>
+
+      <section class="result-block">
+        <div class="result-title">
+          <div><p class="eyebrow">SELECTED FOR LIVE DEMO</p><h2>CARGO</h2></div>
+          <p>Best checkpoint: <strong>epoch 60</strong> · best combined metric: <strong>57.90</strong></p>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Protocol</th><th>Rank-1</th><th>Rank-5</th><th>Rank-10</th><th>mAP</th><th>mINP</th></tr></thead>
+          <tbody>
+            <tr class="emphasis"><td>Overall CARGO</td><td>61.54</td><td>75.00</td><td>81.09</td><td>54.26</td><td>40.17</td></tr>
+            <tr><td>Aerial → Ground</td><td>58.51</td><td>78.72</td><td>85.11</td><td>56.73</td><td>46.32</td></tr>
+            <tr><td>Ground → Aerial <small>supplementary</small></td><td>65.15</td><td>80.30</td><td>84.85</td><td>52.22</td><td>32.20</td></tr>
+            <tr><td>Aerial → Aerial</td><td>77.50</td><td>82.50</td><td>87.50</td><td>66.44</td><td>51.70</td></tr>
+            <tr><td>Ground → Ground</td><td>79.46</td><td>86.61</td><td>91.07</td><td>68.98</td><td>55.14</td></tr>
+          </tbody>
+        </table></div>
+        <p class="annotation">The CARGO run was budget-stopped after 60 of 90 configured epochs. 1,660 unreadable training files were deterministically excluded; query and gallery files were unchanged.</p>
+      </section>
+
+      <section class="result-block">
+        <div class="result-title">
+          <div><p class="eyebrow">ADDITIONAL REPRODUCTION</p><h2>LAGPeR</h2></div>
+          <p>Best checkpoint: <strong>epoch 80</strong> · best combined metric: <strong>35.40</strong></p>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Protocol</th><th>Rank-1</th><th>Rank-5</th><th>Rank-10</th><th>mAP</th><th>mINP</th></tr></thead>
+          <tbody>
+            <tr class="emphasis"><td>Aerial → Ground</td><td>40.97</td><td>55.71</td><td>63.07</td><td>29.83</td><td>11.70</td></tr>
+            <tr><td>Ground → Aerial</td><td>34.21</td><td>48.03</td><td>55.42</td><td>32.86</td><td>23.71</td></tr>
+            <tr><td>Ground → Aerial + Ground</td><td>21.27</td><td>32.37</td><td>39.86</td><td>17.21</td><td>6.93</td></tr>
+          </tbody>
+        </table></div>
+        <p class="annotation">The LAGPeR run was budget-stopped after 90 of 120 configured epochs; its best evaluation occurred at epoch 80.</p>
+      </section>
+      <section class="notes"><p><strong>Interpretation.</strong> CARGO and LAGPeR are different datasets and protocols, so their absolute scores should not be compared as a direct model ranking. The live demo uses CARGO because that checkpoint is supplied and records the stronger metric in its own run.</p></section>
+    </main>
+    <footer>Independent SeCap reproduction · Metrics sourced from best-evaluation.json in the supplied training artifacts</footer>
+  </body>
+</html>
