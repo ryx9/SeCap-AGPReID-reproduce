@@ -110,26 +110,45 @@ def recognize(frame,gallery,model):
  for (box,conf),emb in zip(keep,reid.embed(crops)):
   scores=(emb.unsqueeze(0)@feat.T).squeeze();i=int(reid.torch.argmax(scores));out.append((box,files[i],float(scores[i])))
  return out
+def _box_iou(a,b):
+ ix1,iy1,ix2,iy2=max(a[0],b[0]),max(a[1],b[1]),min(a[2],b[2]),min(a[3],b[3])
+ inter=max(0,ix2-ix1)*max(0,iy2-iy1)
+ if inter<=0:return 0.0
+ ua=(a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-inter
+ return inter/ua if ua>0 else 0.0
 def footage_reid(frame,model,state):
  """Assign persistent local identities from this footage; no gallery required."""
  reid=MODELS[model];boxes=DETECTOR.run(frame);crops=[];keep=[];h,w=frame.shape[:2]
  for (x1,y1,x2,y2),conf in boxes:
-  x1,y1,x2,y2=max(0,x1),max(0,y1),min(w,x2),min(h,y2);crop=frame[y1:y2,x1:x2]
+  x1,y1,x2,y2=max(0,x1),max(0,y1),min(w,x2),min(h,y2)
+  if x2-x1<24 or y2-y1<24:continue
+  crop=frame[y1:y2,x1:x2]
   if crop.size:crops.append(crop);keep.append((x1,y1,x2,y2))
  if not crops:return []
+ embs=reid.embed(crops);refs=state['refs'];candidates=[];assigned_det={};assigned_trk=set()
+ for di,(box,emb) in enumerate(zip(keep,embs)):
+  for ti,trk in enumerate(refs):
+   sim=max(float(trk['ema']@emb),*(float(v@emb) for v in trk['views']))
+   iou=_box_iou(box,trk['box'])
+   if sim>=.38 or (iou>=.30 and sim>=.25):candidates.append((sim+.15*iou,sim,di,ti))
+ for _,sim,di,ti in sorted(candidates,reverse=True):
+  if di in assigned_det or ti in assigned_trk:continue
+  assigned_det[di]=(ti,sim);assigned_trk.add(ti)
+  trk=refs[ti];trk['box']=keep[di];emb=embs[di]
+  if sim>=.42:
+   trk['ema']=reid.torch.nn.functional.normalize(.85*trk['ema']+.15*emb,dim=0)
+   if max(float(v@emb) for v in trk['views'])<.88:
+    trk['views']=trk['views'][:1]+trk['views'][1:][-4:]+[emb]
  output=[]
- for box,emb in zip(keep,reid.embed(crops)):
-  if state['refs']:
-   scores=reid.torch.stack(state['refs'])@emb;best=int(reid.torch.argmax(scores));score=float(scores[best])
-  else: best,score=-1,-1.0
-  if score < .55:
-   state['refs'].append(emb);best=len(state['refs'])-1;score=1.0
-  output.append((box,f'Person {best+1}',score))
+ for di,(box,emb) in enumerate(zip(keep,embs)):
+  if di in assigned_det:ti,score=assigned_det[di]
+  else:refs.append({'ema':emb,'views':[emb],'box':box});ti,score=len(refs)-1,1.0
+  output.append((box,f'Person {ti+1}',score))
  return output
 def draw(frame,hits,start,n):
  import cv2
  for (x1,y1,x2,y2),p,s in hits:
-  col=(0,210,0) if s>=.55 else (0,165,255);cv2.rectangle(frame,(x1,y1),(x2,y2),col,2);cv2.putText(frame,f'{p} | ReID {s:.2f}',(x1,max(18,y1-5)),cv2.FONT_HERSHEY_SIMPLEX,.5,col,2)
+  col=(0,210,0) if s>=.38 else (0,165,255);cv2.rectangle(frame,(x1,y1),(x2,y2),col,2);cv2.putText(frame,f'{p} | ReID {s:.2f}',(x1,max(18,y1-5)),cv2.FONT_HERSHEY_SIMPLEX,.5,col,2)
  cv2.rectangle(frame,(8,8),(520,67),(0,0,0),-1);cv2.putText(frame,f'SeCap ReID | people {len(hits)} | FPS {n/max(time.time()-start,.001):.1f}',(18,35),cv2.FONT_HERSHEY_SIMPLEX,.6,(255,255,255),2);cv2.putText(frame,'label = best gallery identity / cosine similarity',(18,58),cv2.FONT_HERSHEY_SIMPLEX,.43,(220,220,220),1)
 def process(i,live=False):
  import cv2
