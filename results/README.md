@@ -1,8 +1,9 @@
 # Result layout
 
-- `video-demos/`: curated, shareable annotated demo videos and compact reports.
-  MARS is the labelled cross-camera ReID demonstration; VisDrone is a separate
-  detector/tracker validation demonstration.
+- `video-demos/`: curated, shareable H.264 annotated demo videos, compact
+  reports, and an interactive HTML showcase (`video-demos/index.html`) covering
+  Oxford Town Centre distant CCTV Re-ID, VisDrone aerial tracking, MARS
+  cross-camera Re-ID, and a qualitative corridor clip.
 - `secap-evaluation-v10/`: curated model-evaluation metrics and failure audits.
 - `reproduction/`: compact training summaries and curves.
 - `raw/`: local Kaggle downloads retained for provenance and intentionally not
