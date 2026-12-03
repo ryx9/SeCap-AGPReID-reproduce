@@ -1,6 +1,10 @@
 # SeCap Re-ID Command Center (Local Web Demo)
 
-This folder contains a local, zero-extra-dependency multi-task browser workbench (`demo/app.py` + `demo/web/`), a unified reproduced-results dashboard (`/results.html`), and direct serving of the curated H.264 video showcase (`/demos/index.html`).
+This folder contains the unified single-page browser demo (`demo/app.py` + `demo/web/`) combining:
+
+- **Demo showcase (`/#showcase`):** Interactive chooser for all Kaggle-annotated H.264 videos (Ground-Truth VisDrone & Oxford Town Centre TrackBank runs, in-the-wild WhatsApp clips, and earlier MARS/VisDrone/CCTV demos) with synchronized playback-cursor plots, threshold sweeps, and comparison tables.
+- **Reproduced results (`/#results`):** Native CARGO, LAGPeR, and zero-shot Oxford Town Centre benchmark tables.
+- **Live workbench (`/#search`, `/#video`, `/#live`, `/#tasks`):** Local multi-task gallery retrieval, batch video annotation, and live multi-camera walls powered by the same `TrackBank` tracker.
 
 ## Key capabilities
 
@@ -18,14 +22,14 @@ Model checkpoints are deliberately excluded from Git. Extract both reproduced ch
 uv run python demo/setup_artifacts.py
 ```
 
-Install dependencies and launch the server:
+Install dependencies and launch the unified demo:
 
 ```bash
 uv sync
-uv run python demo/app.py --host 0.0.0.0 --port 8000 --workers 2
+uv run demo/app.py --host 0.0.0.0 --port 8000 --workers 2
 ```
 
-Open `http://localhost:8000` (or `http://localhost:8000/results.html` for reproduced metrics and `/demos/index.html` for the curated video showcase).
+Open `http://localhost:8000` (legacy `/results.html` and `/demos/index.html` links automatically redirect into the unified page).
 
 ### CLI flags
 

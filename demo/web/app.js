@@ -132,6 +132,7 @@
     $('#lightbox-caption').textContent = caption;
     $('#lightbox').classList.remove('hidden');
   }
+  window.secapOpenLightbox = openLightbox;
 
   function closeLightbox() {
     $('#lightbox').classList.add('hidden');
@@ -951,22 +952,24 @@
     state.pollTimer = setTimeout(pollTasks, delayMs);
   }
 
-  // Highlight active sidebar section on scroll
-  const navLinks = $$('.side-nav a[href^="#"]');
-  const sections = navLinks.map((a) => $(a.getAttribute('href'))).filter(Boolean);
-  if ('IntersectionObserver' in window && sections.length) {
+  // Highlight active workbench subsection on scroll (only while workbench view is active)
+  const wbNavLinks = $$('.side-nav a[data-nav-view="workbench"]');
+  const wbSections = wbNavLinks.map((a) => $(a.getAttribute('href'))).filter(Boolean);
+  if ('IntersectionObserver' in window && wbSections.length) {
     const obs = new IntersectionObserver(
       (entries) => {
+        const wbView = $('.workspace-view[data-view="workbench"]');
+        if (!wbView || wbView.classList.contains('hidden')) return;
         for (const entry of entries) {
           if (entry.isIntersecting) {
             const id = `#${entry.target.id}`;
-            navLinks.forEach((a) => a.classList.toggle('active', a.getAttribute('href') === id));
+            $$('.side-nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === id));
           }
         }
       },
       { rootMargin: '-20% 0px -65% 0px' },
     );
-    sections.forEach((sec) => obs.observe(sec));
+    wbSections.forEach((sec) => obs.observe(sec));
   }
 
   // Boot

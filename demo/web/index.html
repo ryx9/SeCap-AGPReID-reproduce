@@ -25,31 +25,32 @@
     </div>
 
     <nav class="side-nav" aria-label="Workspace sections">
-      <a href="#search" class="active">
-        <span class="nav-left"><span class="num">01</span> Gallery retrieval</span>
+      <a href="#showcase" class="active" data-nav-view="showcase">
+        <span class="nav-left"><span class="num">01</span> Video showcase</span>
+        <span class="nav-badge" id="nav-demos-badge">—</span>
       </a>
-      <a href="#video">
-        <span class="nav-left"><span class="num">02</span> Video analysis</span>
-      </a>
-      <a href="#live">
-        <span class="nav-left"><span class="num">03</span> Live camera wall</span>
-      </a>
-      <a href="#tasks">
-        <span class="nav-left"><span class="num">04</span> Multi-task queue</span>
-        <span class="nav-badge empty" id="nav-active-badge">0</span>
+      <a href="#benchmarks" data-nav-view="benchmarks">
+        <span class="nav-left"><span class="num">02</span> Benchmarks &amp; visuals</span>
       </a>
       <div class="nav-divider"></div>
-      <a href="/results.html">
-        <span class="nav-left"><span class="num">↗</span> Reproduced results</span>
+      <a href="#search" data-nav-view="workbench">
+        <span class="nav-left"><span class="num">W1</span> Gallery retrieval</span>
       </a>
-      <a href="/demos/index.html" target="_blank" rel="noopener">
-        <span class="nav-left"><span class="num">↗</span> Curated video showcase</span>
+      <a href="#video" data-nav-view="workbench">
+        <span class="nav-left"><span class="num">W2</span> Video analysis</span>
+      </a>
+      <a href="#live" data-nav-view="workbench">
+        <span class="nav-left"><span class="num">W3</span> Live camera wall</span>
+      </a>
+      <a href="#tasks" data-nav-view="workbench">
+        <span class="nav-left"><span class="num">W4</span> Multi-task queue</span>
+        <span class="nav-badge empty" id="nav-active-badge">0</span>
       </a>
     </nav>
 
     <div class="side-footer">
-      <b>Private &amp; local-first.</b>
-      <small>All uploads, embeddings, and annotated videos stay on this machine under <code>demo/outputs/</code>.</small>
+      <b>One unified demo.</b>
+      <small>All curated GPU demos, reproduced plots, and live local Re-ID runs served from <code>demo/app.py</code>.</small>
     </div>
   </aside>
 
@@ -58,9 +59,14 @@
 
     <header class="hero">
       <div>
-        <p class="eyebrow">PERSON RE-IDENTIFICATION / MULTI-TASK LOCAL WORKBENCH</p>
-        <h1>Find the signal<br>across every view.</h1>
-        <p class="hero-copy">Queue concurrent gallery searches, compare CARGO vs LAGPeR side by side, annotate batches of CCTV/drone videos, or maintain identities across a live multi-camera wall.</p>
+        <p class="eyebrow">SECAP PERSON RE-ID / UNIFIED DEMO, BENCHMARKS &amp; LIVE WORKBENCH</p>
+        <h1>One identity<br>across every view.</h1>
+        <p class="hero-copy">Play every Kaggle-annotated video with synchronized plots and checkpoint switching, review all reproduced benchmarks and training curves, or run live gallery search, video annotation, and multi-camera tracking — all in one app.</p>
+        <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Workspace views">
+          <button type="button" class="active" data-view-btn="showcase"><span class="vt-num">01</span> Video showcase</button>
+          <button type="button" data-view-btn="benchmarks"><span class="vt-num">02</span> Benchmarks &amp; visuals</button>
+          <button type="button" data-view-btn="workbench"><span class="vt-num">03</span> Live workbench</button>
+        </div>
       </div>
       <div class="hero-card">
         <small>LIVE SYSTEM TELEMETRY</small>
@@ -83,12 +89,182 @@
     </header>
 
     <!-- ================================================================
+         VIEW 01 / INTERACTIVE DEMO SHOWCASE
+         ================================================================ -->
+    <div class="workspace-view" data-view="showcase">
+      <section id="showcase" class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">01 / INTERACTIVE VIDEO SHOWCASE</p>
+            <h2>Annotated videos, plots &amp; reports</h2>
+            <p>Choose any annotated run below. Video playback, key metrics, plots, and comparison tables stay synchronized; the white cursor follows playback. Use the <code>LAGPeR / CARGO</code> toggle to compare checkpoints at the exact same timestamp.</p>
+          </div>
+          <div class="head-actions">
+            <div class="segmented" id="sc-filter" role="tablist" aria-label="Filter demo category">
+              <button type="button" class="active" data-filter="all">All</button>
+              <button type="button" data-filter="gt">Ground-Truth</button>
+              <button type="button" data-filter="wild">WhatsApp</button>
+              <button type="button" data-filter="classic">Earlier</button>
+            </div>
+          </div>
+        </div>
+        <div class="sc-layout">
+          <div class="sc-picker" id="sc-picker"><div class="task-empty">Loading demo catalog…</div></div>
+          <div class="sc-stage">
+            <video id="sc-video" class="sc-video" controls playsinline preload="metadata"></video>
+            <div class="sc-head">
+              <div>
+                <h3 id="sc-title">—</h3>
+                <p class="annotation" id="sc-sub" style="margin:4px 0 0"></p>
+              </div>
+              <div class="sc-head-side">
+                <div class="segmented hidden" id="sc-model-switch" role="tablist" aria-label="Switch checkpoint"></div>
+                <span class="pill ok" id="sc-badge"></span>
+                <div class="task-actions" id="sc-links"></div>
+              </div>
+            </div>
+            <div class="kpi-strip" id="sc-kpis"></div>
+            <div class="sc-charts" id="sc-charts"></div>
+            <div class="table-wrap" id="sc-table"></div>
+            <p class="annotation" id="sc-note"></p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================================================================
+         VIEW 02 / REPRODUCED BENCHMARKS, TRAINING CURVES & ARCHITECTURE
+         ================================================================ -->
+    <div class="workspace-view hidden" data-view="benchmarks" id="benchmarks">
+      <section id="res-matrix" class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">B1 / CROSS-BENCHMARK OVERVIEW</p>
+            <h2>All video &amp; transfer evaluations at a glance</h2>
+            <p>Live summary compiled from every Kaggle evaluation report in <code>results/video-demos/</code>. Click any row to jump straight to its annotated video and plots.</p>
+          </div>
+          <span class="pill ok">Live report telemetry</span>
+        </div>
+        <div class="table-wrap" id="cross-benchmark-table">
+          <div class="task-empty">Loading cross-benchmark summary…</div>
+        </div>
+      </section>
+
+      <section id="res-cargo" class="panel sub-panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">B2 / AERIAL–GROUND BENCHMARK</p>
+            <h2>CARGO reproduction</h2>
+            <p>Best checkpoint at <strong>epoch 60</strong> (budget-stopped at 60/90 epochs) · best combined metric: <strong>57.90</strong>.</p>
+          </div>
+          <span class="pill ok">epoch 60 · model_best.pth</span>
+        </div>
+        <div class="bench-split">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Protocol</th>
+                  <th>Rank-1</th>
+                  <th>Rank-5</th>
+                  <th>Rank-10</th>
+                  <th>mAP</th>
+                  <th>mINP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="emphasis"><td>Overall CARGO</td><td>61.54</td><td>75.00</td><td>81.09</td><td>54.26</td><td>40.17</td></tr>
+                <tr><td>Aerial → Ground</td><td>58.51</td><td>78.72</td><td>85.11</td><td>56.73</td><td>46.32</td></tr>
+                <tr><td>Ground → Aerial <small>(supp.)</small></td><td>65.15</td><td>80.30</td><td>84.85</td><td>52.22</td><td>32.20</td></tr>
+                <tr><td>Aerial → Aerial</td><td>77.50</td><td>82.50</td><td>87.50</td><td>66.44</td><td>51.70</td></tr>
+                <tr><td>Ground → Ground</td><td>79.46</td><td>86.61</td><td>91.07</td><td>68.98</td><td>55.14</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="figure-slot" id="fig-cargo-training"></div>
+        </div>
+        <p class="annotation">1,660 unreadable training files were deterministically excluded during preprocessing; query and gallery splits remained completely untouched.</p>
+      </section>
+
+      <section id="res-lagper" class="panel sub-panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">B3 / AERIAL–GROUND BENCHMARK</p>
+            <h2>LAGPeR reproduction</h2>
+            <p>Best checkpoint at <strong>epoch 80</strong> (budget-stopped at 90/120 epochs) · best combined metric: <strong>35.40</strong>.</p>
+          </div>
+          <span class="pill acid">epoch 80 · model_best.pth</span>
+        </div>
+        <div class="bench-split">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Protocol</th>
+                  <th>Rank-1</th>
+                  <th>Rank-5</th>
+                  <th>Rank-10</th>
+                  <th>mAP</th>
+                  <th>mINP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="emphasis"><td>Aerial → Ground</td><td>40.97</td><td>55.71</td><td>63.07</td><td>29.83</td><td>11.70</td></tr>
+                <tr><td>Ground → Aerial</td><td>34.21</td><td>48.03</td><td>55.42</td><td>32.86</td><td>23.71</td></tr>
+                <tr><td>Ground → Aerial + Ground</td><td>21.27</td><td>32.37</td><td>39.86</td><td>17.21</td><td>6.93</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="figure-slot" id="fig-lagper-training"></div>
+        </div>
+        <p class="annotation">CARGO and LAGPeR are distinct datasets and protocols, so their native-benchmark scores should not be treated as a single cross-dataset leaderboard. In unseen outdoor CCTV / MARS transfer, LAGPeR generalizes notably stronger.</p>
+      </section>
+
+      <section id="res-towncentre" class="panel sub-panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">B4 / ZERO-SHOT DISTANT CCTV EVALUATION (KAGGLE)</p>
+            <h2>Oxford Town Centre elevated CCTV</h2>
+            <p>End-to-end YOLO11m + ByteTrack + SeCap gallery re-association and offline constrained pseudo-label clustering on 1080p @ 25 FPS outdoor CCTV with full ground-truth IDs.</p>
+          </div>
+          <button type="button" class="btn btn-sm" data-jump-demo="gt-towncentre-lagper">Watch TrackBank CCTV ↗</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Evaluation track</th>
+                <th>Rank-1 / IDF1</th>
+                <th>Rank-5 / ARI</th>
+                <th>mAP / NMI</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="emphasis"><td>GT Cross-Time Retrieval · SeCap-LAGPeR</td><td>80.56% R1</td><td>97.22% R5</td><td>88.06% mAP</td><td>144 IDs (distant &lt;155px: 87.72% R1)</td></tr>
+              <tr><td>GT Cross-Time Retrieval · SeCap-CARGO</td><td>45.14% R1</td><td>68.75% R5</td><td>55.81% mAP</td><td>Same 144-ID protocol, median gap 173f</td></tr>
+              <tr><td>Online 750f Tracking · Raw ByteTrack</td><td>58.13% IDF1</td><td>95.31% ARI</td><td>—</td><td>1.595 tracks/GT baseline</td></tr>
+              <tr class="emphasis"><td>Online 750f + SeCap-LAGPeR Re-ID (τ=0.70)</td><td>59.81% IDF1</td><td>96.77% ARI</td><td>80.0% merge prec.</td><td>1.500 tracks/GT (100% prec. at τ=0.75)</td></tr>
+              <tr><td>Offline Pseudo-Label Clustering (zero GT)</td><td>58.17% IDF1</td><td>94.56% ARI</td><td>97.47% NMI</td><td>96.48% cluster purity</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="visual-gallery" id="visual-gallery"></div>
+      </section>
+    </div>
+
+    <!-- ================================================================
+         VIEW 03 / LIVE LOCAL WORKBENCH
+         ================================================================ -->
+    <div class="workspace-view hidden" data-view="workbench" id="workbench">
+
+    <!-- ================================================================
          01 / GALLERY RETRIEVAL
          ================================================================ -->
     <section id="search" class="panel">
       <div class="panel-head">
         <div>
-          <p class="eyebrow">01 / IMAGE RETRIEVAL</p>
+          <p class="eyebrow">W1 / IMAGE RETRIEVAL</p>
           <h2>Search &amp; compare a gallery</h2>
           <p>Rank nearest identities for one or more queries, with thumbnail previews and optional CARGO vs LAGPeR side-by-side comparison.</p>
         </div>
@@ -166,7 +342,7 @@
       <section id="video" class="panel">
         <div class="panel-head">
           <div>
-            <p class="eyebrow">02 / BATCH VIDEO RE-ID</p>
+            <p class="eyebrow">W2 / BATCH VIDEO RE-ID</p>
             <h2>Analyze recorded footage</h2>
             <p>Queue one or multiple videos concurrently in self-contained tracking mode or gallery-guided identification mode.</p>
           </div>
@@ -246,7 +422,7 @@
       <section id="live" class="panel">
         <div class="panel-head">
           <div>
-            <p class="eyebrow">03 / LIVE MULTI-CAMERA WALL</p>
+            <p class="eyebrow">W3 / LIVE MULTI-CAMERA WALL</p>
             <h2>Live camera streams</h2>
             <p>Run multiple webcams, RTSP feeds, or looping test clips simultaneously—optionally sharing one cross-camera Person ID bank.</p>
           </div>
@@ -338,7 +514,7 @@
     <section id="tasks" class="panel">
       <div class="panel-head">
         <div>
-          <p class="eyebrow">04 / MULTI-TASK ACTIVITY CENTER</p>
+          <p class="eyebrow">W4 / MULTI-TASK ACTIVITY CENTER</p>
           <h2>Task queue &amp; history</h2>
           <p>Monitor all queued, running, completed, and failed tasks in one place. Click Inspect on any retrieval or video task to view its output.</p>
         </div>
@@ -362,6 +538,7 @@
         <div class="task-empty">No tasks submitted yet. Launch a gallery retrieval, video annotation, or live camera stream above.</div>
       </div>
     </section>
+    </div>
   </main>
 
   <div id="toasts" class="toast-stack" aria-live="polite"></div>
@@ -377,5 +554,6 @@
   </div>
 
   <script src="/app.js"></script>
+  <script src="/showcase.js"></script>
 </body>
 </html>

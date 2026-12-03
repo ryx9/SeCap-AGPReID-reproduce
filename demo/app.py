@@ -43,6 +43,8 @@ STATIC = DEMO / "web"
 OUT = DEMO / "outputs"
 TASKS_OUT = OUT / "tasks"
 DEMOS_DIR = ROOT / "results" / "video-demos"
+REPRO_DIR = ROOT / "results" / "reproduction"
+ASSETS_DIR = ROOT / "assets"
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".ts"}
@@ -271,14 +273,51 @@ def parse_multipart(body: bytes, content_type: str) -> tuple[dict[str, bytes], d
     return fields_out, files_out
 
 
+def _git_common_root() -> Path | None:
+    """If running inside a git worktree, resolve the parent repository root."""
+    git_entry = ROOT / ".git"
+    if not git_entry.is_file():
+        return None
+    try:
+        line = git_entry.read_text(encoding="utf-8").strip()
+        if line.startswith("gitdir:"):
+            gitdir = Path(line.split(":", 1)[1].strip())
+            if not gitdir.is_absolute():
+                gitdir = (ROOT / gitdir).resolve()
+            if gitdir.parent.name == "worktrees" and gitdir.parents[1].name == ".git":
+                return gitdir.parents[2]
+    except OSError:
+        return None
+    return None
+
+
 def resolve_artifact_paths(primary_cfg: Path, primary_ck: Path, fallback_name: str) -> tuple[Path, Path]:
-    """Use configured paths if present; otherwise fall back to repo checkpoints/ folder."""
+    """Use configured paths if present; otherwise search repo/worktree checkpoint folders."""
     if primary_cfg.is_file() and primary_ck.is_file():
         return primary_cfg, primary_ck
-    alt_cfg = ROOT / fallback_name / "config.yaml"
-    alt_ck = ROOT / "checkpoints" / fallback_name / "model_best.pth"
-    cfg = primary_cfg if primary_cfg.is_file() else (alt_cfg if alt_cfg.is_file() else primary_cfg)
-    ck = primary_ck if primary_ck.is_file() else (alt_ck if alt_ck.is_file() else primary_ck)
+
+    lower = fallback_name.lower()
+    roots = [ROOT]
+    common = _git_common_root()
+    if common and common != ROOT:
+        roots.append(common)
+
+    cfg_candidates = [primary_cfg]
+    ck_candidates = [primary_ck]
+    for base in roots:
+        cfg_candidates.extend([
+            base / "demo" / "artifacts" / lower / "config.yaml",
+            base / fallback_name / "config.yaml",
+            base / "checkpoints" / fallback_name / "config.yaml",
+            base / "results" / "reproduction" / lower / fallback_name / "config.yaml",
+        ])
+        ck_candidates.extend([
+            base / "demo" / "artifacts" / lower / "model_best.pth",
+            base / "checkpoints" / fallback_name / "model_best.pth",
+        ])
+
+    cfg = next((p for p in cfg_candidates if p.is_file()), primary_cfg)
+    ck = next((p for p in ck_candidates if p.is_file()), primary_ck)
     return cfg, ck
 
 
@@ -567,6 +606,10 @@ class DetectorEngine:
 # Tracking & Re-ID Association (Single-Source & Cross-Camera Shared Bank)
 # ---------------------------------------------------------------------------
 
+def box_area(box: tuple[int, int, int, int]) -> float:
+    return float(max(0, box[2] - box[0]) * max(0, box[3] - box[1]))
+
+
 def box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
     ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
@@ -577,31 +620,397 @@ def box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float
     return inter / ua if ua > 0 else 0.0
 
 
+def box_ios(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
+    """Intersection over smaller box area (catches nested partial YOLO detections)."""
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if inter <= 0:
+        return 0.0
+    min_area = min(box_area(a), box_area(b))
+    return inter / min_area if min_area > 0 else 0.0
+
+
+def expand_box(box: tuple[int, int, int, int], ratio: float = 0.30) -> tuple[float, float, float, float]:
+    w = max(1.0, float(box[2] - box[0]))
+    h = max(1.0, float(box[3] - box[1]))
+    dw, dh = w * ratio, h * ratio
+    return (box[0] - dw, box[1] - dh, box[2] + dw, box[3] + dh)
+
+
+def box_iou_float(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    if inter <= 0.0:
+        return 0.0
+    ua = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1]) + max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1]) - inter
+    return inter / ua if ua > 0.0 else 0.0
+
+
+def shift_box(box: tuple[int, int, int, int], dx: float, dy: float) -> tuple[float, float, float, float]:
+    return (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+
+
+def box_center_norm_dist(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> float:
+    acx, acy = 0.5 * (a[0] + a[2]), 0.5 * (a[1] + a[3])
+    bcx, bcy = 0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])
+    scale = max(
+        0.5 * ((a[3] - a[1]) + (b[3] - b[1])),
+        0.5 * ((a[2] - a[0]) + (b[2] - b[0])),
+        1.0,
+    )
+    return (((acx - bcx) ** 2 + (acy - bcy) ** 2) ** 0.5) / scale
+
+
+def box_size_ratio(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> float:
+    ha = max(1.0, float(a[3] - a[1]))
+    hb = max(1.0, float(b[3] - b[1]))
+    return min(ha, hb) / max(ha, hb)
+
+
+def linear_sum_assignment_min(cost_matrix: list[list[float]]) -> list[tuple[int, int]]:
+    """Zero-dependency exact minimum-cost linear assignment (Hungarian algorithm).
+
+    Handles rectangular matrices of any shape (rows <= cols or rows > cols).
+    """
+    n_rows = len(cost_matrix)
+    if n_rows == 0:
+        return []
+    n_cols = len(cost_matrix[0])
+    if n_cols == 0:
+        return []
+
+    transposed = False
+    if n_rows > n_cols:
+        mat = [[cost_matrix[r][c] for r in range(n_rows)] for c in range(n_cols)]
+        n_rows, n_cols = n_cols, n_rows
+        transposed = True
+    else:
+        mat = cost_matrix
+
+    # Standard O(n^2 * m) shortest-augmenting-path Hungarian solver (1-indexed)
+    inf = float("inf")
+    u = [0.0] * (n_rows + 1)
+    v = [0.0] * (n_cols + 1)
+    p = [0] * (n_cols + 1)
+    way = [0] * (n_cols + 1)
+
+    for i in range(1, n_rows + 1):
+        p[0] = i
+        j0 = 0
+        minv = [inf] * (n_cols + 1)
+        used = [False] * (n_cols + 1)
+        while True:
+            used[j0] = True
+            i0 = p[j0]
+            delta = inf
+            j1 = 0
+            row_i0 = mat[i0 - 1]
+            ui0 = u[i0]
+            for j in range(1, n_cols + 1):
+                if not used[j]:
+                    cur = row_i0[j - 1] - ui0 - v[j]
+                    if cur < minv[j]:
+                        minv[j] = cur
+                        way[j] = j0
+                    if minv[j] < delta:
+                        delta = minv[j]
+                        j1 = j
+            if delta == inf:
+                break
+            for j in range(n_cols + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while j0 != 0:
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+
+    pairs: list[tuple[int, int]] = []
+    for j in range(1, n_cols + 1):
+        if p[j] != 0:
+            r, c = p[j] - 1, j - 1
+            pairs.append((c, r) if transposed else (r, c))
+    return pairs
+
+
+def suppress_duplicate_detections(
+    boxes: list[tuple[int, int, int, int]],
+    confs: list[float],
+    embs: Any | None = None,
+) -> tuple[list[int], list[float]]:
+    """Remove duplicate/nested YOLO detections on the same person before track assignment.
+
+    Preserves distinct foreground/background people whose boxes happen to overlap in 2D.
+    Returns (kept_indices, max_peer_iou_for_each_kept_detection).
+    """
+    n = len(boxes)
+    if n <= 1:
+        return list(range(n)), [0.0] * n
+
+    order = sorted(range(n), key=lambda i: (confs[i], box_area(boxes[i])), reverse=True)
+    kept: list[int] = []
+    for idx in order:
+        box = boxes[idx]
+        conf = confs[idx]
+        area = box_area(box)
+        is_dup = False
+        for k in kept:
+            kbox = boxes[k]
+            karea = box_area(kbox)
+            iou = box_iou(box, kbox)
+            ios = box_ios(box, kbox)
+            # Nearly identical duplicate box
+            if iou >= 0.65:
+                is_dup = True
+                break
+            # Pre-embedding conservative nested-crop check (low-conf, similar scale only)
+            if embs is None:
+                if ios >= 0.88 and conf < 0.36 and area >= 0.35 * karea:
+                    is_dup = True
+                    break
+            else:
+                # Appearance-verified duplicate/partial detection on the same person
+                if iou >= 0.25 or ios >= 0.70:
+                    pair_sim = float(embs[idx] @ embs[k])
+                    if iou >= 0.55 and pair_sim >= 0.48:
+                        is_dup = True
+                        break
+                    if (iou >= 0.28 or ios >= 0.70) and pair_sim >= 0.72:
+                        is_dup = True
+                        break
+                    if (iou >= 0.25 or ios >= 0.78) and conf < 0.38 and pair_sim >= 0.56:
+                        is_dup = True
+                        break
+        if not is_dup:
+            kept.append(idx)
+
+    # Compute peer overlap among surviving detections (flags mutual occlusion)
+    peer_ious: list[float] = []
+    for i_pos, idx in enumerate(kept):
+        max_iou = 0.0
+        for j_pos, other in enumerate(kept):
+            if i_pos == j_pos:
+                continue
+            ov = box_iou(boxes[idx], boxes[other])
+            if ov > max_iou:
+                max_iou = ov
+        peer_ious.append(max_iou)
+    return kept, peer_ious
+
+
 class TrackBank:
-    """Thread-safe EMA + multi-view appearance bank with per-source IoU continuity."""
+    """Thread-safe multi-stage Re-ID tracker with motion continuity, diverse multi-view
+    appearance memory, tentative tracklet confirmation, cannot-link constraints,
+    and online non-overlapping identity consolidation."""
 
     def __init__(
         self,
         *,
         sim_threshold: float = 0.38,
-        iou_threshold: float = 0.30,
-        iou_min_sim: float = 0.25,
-        ema_update_threshold: float = 0.42,
+        iou_threshold: float = 0.25,
+        iou_min_sim: float = 0.18,
+        ema_update_threshold: float | None = None,
+        max_spatial_age: int = 15,
+        max_views: int = 16,
+        min_confirm_frames: int = 3,
+        max_tentative_age: int = 5,
     ) -> None:
-        self.sim_threshold = sim_threshold
-        self.iou_threshold = iou_threshold
-        self.iou_min_sim = iou_min_sim
-        self.ema_update_threshold = ema_update_threshold
+        self.sim_threshold = float(sim_threshold)
+        self.iou_threshold = float(iou_threshold)
+        self.iou_min_sim = float(min(iou_min_sim, max(0.12, sim_threshold - 0.16)))
+        self.ema_update_threshold = (
+            float(ema_update_threshold)
+            if ema_update_threshold is not None
+            else max(0.32, float(sim_threshold))
+        )
+        self.max_spatial_age = max(1, int(max_spatial_age))
+        self.max_views = max(4, int(max_views))
+        self.min_confirm_frames = max(1, int(min_confirm_frames))
+        self.max_tentative_age = max(2, int(max_tentative_age))
         self.refs: list[dict[str, Any]] = []
+        self.tentatives: dict[str, list[dict[str, Any]]] = {}
+        self.source_steps: dict[str, int] = {}
+        self.next_display_id: int = 1
+        self.reid_recoveries: int = 0
+        self.merges: int = 0
         self.lock = threading.Lock()
 
     def reset(self) -> None:
         with self.lock:
             self.refs.clear()
+            self.tentatives.clear()
+            self.source_steps.clear()
+            self.next_display_id = 1
+            self.reid_recoveries = 0
+            self.merges = 0
 
     def unique_count(self) -> int:
         with self.lock:
-            return len(self.refs)
+            return sum(1 for r in self.refs if r["merged_into"] is None)
+
+    def stats(self) -> dict[str, int]:
+        with self.lock:
+            return {
+                "unique_identities": sum(1 for r in self.refs if r["merged_into"] is None),
+                "reid_recoveries": self.reid_recoveries,
+                "consolidations": self.merges,
+            }
+
+    @staticmethod
+    def _app_sim(emb: Any, trk: dict[str, Any]) -> float:
+        ema_sim = float(trk["ema"] @ emb)
+        mean_sim = float(trk["mean"] @ emb)
+        views = trk["views"]
+        if len(views) == 1:
+            best_v = float(views[0] @ emb)
+            return max(
+                0.45 * best_v + 0.35 * ema_sim + 0.20 * mean_sim,
+                0.50 * ema_sim + 0.50 * mean_sim,
+            )
+        view_sims = sorted((float(v @ emb) for v in views), reverse=True)
+        best_v = view_sims[0]
+        top_k = view_sims[: min(3, len(view_sims))]
+        top_v_mean = sum(top_k) / len(top_k)
+        return max(
+            0.45 * best_v + 0.35 * ema_sim + 0.20 * mean_sim,
+            0.55 * best_v + 0.45 * top_v_mean,
+            0.50 * ema_sim + 0.50 * mean_sim,
+        )
+
+    def _add_view(self, trk: dict[str, Any], emb: Any, torch_mod: Any, *, weight: float = 1.0) -> None:
+        trk["ema"] = torch_mod.nn.functional.normalize(0.88 * trk["ema"] + 0.12 * emb, dim=0)
+        trk["emb_sum"] = trk["emb_sum"] + weight * emb
+        trk["emb_weight"] += weight
+        trk["mean"] = torch_mod.nn.functional.normalize(trk["emb_sum"], dim=0)
+
+        views = trk["views"]
+        max_v_sim = max(float(v @ emb) for v in views)
+        if max_v_sim < 0.85:
+            if len(views) < self.max_views:
+                views.append(emb)
+            else:
+                # Replace the most redundant non-anchor exemplar to preserve viewpoint diversity
+                best_replace = 1
+                highest_redundancy = -1.0
+                for vi in range(1, len(views)):
+                    redundancy = max(
+                        float(views[vi] @ views[vj]) for vj in range(len(views)) if vj != vi
+                    )
+                    if redundancy > highest_redundancy:
+                        highest_redundancy = redundancy
+                        best_replace = vi
+                views[best_replace] = emb
+
+    @staticmethod
+    def _update_source_motion(
+        trk: dict[str, Any],
+        source_key: str,
+        box: tuple[int, int, int, int],
+        step: int,
+    ) -> None:
+        prev = trk["sources"].get(source_key)
+        if prev is not None:
+            age = step - prev["last_step"]
+            if 1 <= age <= 6:
+                pbox = prev["box"]
+                pcx, pcy = 0.5 * (pbox[0] + pbox[2]), 0.5 * (pbox[1] + pbox[3])
+                cx, cy = 0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])
+                inst_vx = (cx - pcx) / age
+                inst_vy = (cy - pcy) / age
+                max_v = max(float(box[2] - box[0]), float(box[3] - box[1]), 40.0) * 1.2
+                inst_vx = max(-max_v, min(max_v, inst_vx))
+                inst_vy = max(-max_v, min(max_v, inst_vy))
+                vx = 0.6 * prev["vx"] + 0.4 * inst_vx
+                vy = 0.6 * prev["vy"] + 0.4 * inst_vy
+            else:
+                vx, vy = 0.0, 0.0
+        else:
+            vx, vy = 0.0, 0.0
+        trk["sources"][source_key] = {
+            "box": box,
+            "vx": vx,
+            "vy": vy,
+            "last_step": step,
+        }
+
+    def _create_confirmed(
+        self,
+        embs_list: list[Any],
+        weights_list: list[float],
+        box: tuple[int, int, int, int],
+        source_key: str,
+        step: int,
+        cannot_link: set[int],
+        torch_mod: Any,
+    ) -> dict[str, Any]:
+        emb_sum = sum(w * e for w, e in zip(weights_list, embs_list))
+        mean_emb = torch_mod.nn.functional.normalize(emb_sum, dim=0)
+        views = [mean_emb]
+        for e in embs_list:
+            if len(views) < self.max_views and max(float(v @ e) for v in views) < 0.85:
+                views.append(e)
+        tid = len(self.refs)
+        display_id = self.next_display_id
+        self.next_display_id += 1
+        trk = {
+            "id": tid,
+            "display_id": display_id,
+            "ema": embs_list[-1].clone(),
+            "mean": mean_emb,
+            "emb_sum": emb_sum.clone(),
+            "emb_weight": float(sum(weights_list)),
+            "views": views,
+            "sources": {source_key: {"box": box, "vx": 0.0, "vy": 0.0, "last_step": step}},
+            "hits": len(embs_list),
+            "cannot_link": set(cannot_link),
+            "merged_into": None,
+        }
+        self.refs.append(trk)
+        for other_id in cannot_link:
+            if 0 <= other_id < len(self.refs) and self.refs[other_id]["merged_into"] is None:
+                self.refs[other_id]["cannot_link"].add(tid)
+        return trk
+
+    def _merge_tracks(
+        self,
+        newer: dict[str, Any],
+        older: dict[str, Any],
+        source_key: str,
+        torch_mod: Any,
+    ) -> None:
+        """Fold a redundant younger identity back into an earlier non-overlapping identity."""
+        older["emb_sum"] = older["emb_sum"] + newer["emb_sum"]
+        older["emb_weight"] += newer["emb_weight"]
+        older["mean"] = torch_mod.nn.functional.normalize(older["emb_sum"], dim=0)
+        older["ema"] = torch_mod.nn.functional.normalize(0.70 * older["ema"] + 0.30 * newer["ema"], dim=0)
+        for v in newer["views"]:
+            if len(older["views"]) < self.max_views and max(float(ov @ v) for ov in older["views"]) < 0.85:
+                older["views"].append(v)
+        older["hits"] += newer["hits"]
+        older["cannot_link"].update(newer["cannot_link"])
+        older["cannot_link"].discard(older["id"])
+        older["cannot_link"].discard(newer["id"])
+        for other_id in list(older["cannot_link"]):
+            if 0 <= other_id < len(self.refs):
+                self.refs[other_id]["cannot_link"].add(older["id"])
+        if source_key in newer["sources"]:
+            older["sources"][source_key] = newer["sources"][source_key]
+        newer["merged_into"] = older["id"]
+        self.merges += 1
 
     def assign(
         self,
@@ -610,43 +1019,391 @@ class TrackBank:
         torch_mod: Any,
         *,
         source_key: str = "default",
+        confs: list[float] | None = None,
+        frame_shape: tuple[int, int] | None = None,
     ) -> list[tuple[tuple[int, int, int, int], str, float, bool]]:
         """Assign persistent Person IDs. Returns (box, label, similarity, is_matched)."""
         with self.lock:
-            candidates: list[tuple[float, float, int, int]] = []
-            assigned_det: dict[int, tuple[int, float]] = {}
+            step = self.source_steps.get(source_key, 0) + 1
+            self.source_steps[source_key] = step
+            tent_list = self.tentatives.setdefault(source_key, [])
+
+            if not boxes:
+                tent_list[:] = [t for t in tent_list if (step - t["last_step"]) <= self.max_tentative_age]
+                return []
+
+            n_raw = len(boxes)
+            raw_confs = list(confs) if confs is not None else [1.0] * n_raw
+            kept_idxs, peer_ious = suppress_duplicate_detections(boxes, raw_confs, embs)
+
+            k_boxes = [boxes[i] for i in kept_idxs]
+            k_confs = [raw_confs[i] for i in kept_idxs]
+            k_embs = [embs[i] for i in kept_idxs]
+            n_det = len(kept_idxs)
+
+            frame_h, frame_w = frame_shape if frame_shape is not None else (0, 0)
+            k_clean: list[bool] = []
+            for box, conf, piou in zip(k_boxes, k_confs, peer_ious):
+                bw, bh = max(1, box[2] - box[0]), max(1, box[3] - box[1])
+                border_clipped = False
+                if frame_w > 0 and frame_h > 0:
+                    touches_edge = box[0] <= 2 or box[1] <= 2 or box[2] >= frame_w - 2 or box[3] >= frame_h - 2
+                    border_clipped = touches_edge and (bh / bw < 1.25)
+                k_clean.append(conf >= 0.38 and piou < 0.28 and (not border_clipped) and bh >= 36)
+
+            canonical_refs = [r for r in self.refs if r["merged_into"] is None]
+            assigned_det: dict[int, tuple[int, float, bool]] = {}  # di -> (tid, sim, is_pass1)
             assigned_trk: set[int] = set()
+            infeasible = 1e6
 
-            for di, (box, emb) in enumerate(zip(boxes, embs)):
-                for ti, trk in enumerate(self.refs):
-                    sim = max(float(trk["ema"] @ emb), *(float(v @ emb) for v in trk["views"]))
-                    prev_box = trk["boxes"].get(source_key)
-                    iou = box_iou(box, prev_box) if prev_box is not None else 0.0
-                    if sim >= self.sim_threshold or (iou >= self.iou_threshold and sim >= self.iou_min_sim):
-                        candidates.append((sim + 0.15 * iou, sim, di, ti))
+            # ------------------------------------------------------------------
+            # Pass 1: Active Spatial + Appearance Continuity (Hungarian)
+            # ------------------------------------------------------------------
+            active_refs = [
+                r
+                for r in canonical_refs
+                if source_key in r["sources"]
+                and 1 <= (step - r["sources"][source_key]["last_step"]) <= self.max_spatial_age
+            ]
+            if active_refs:
+                cost1 = [[infeasible] * len(active_refs) for _ in range(n_det)]
+                sims1 = [[-1.0] * len(active_refs) for _ in range(n_det)]
+                for di in range(n_det):
+                    box = k_boxes[di]
+                    emb = k_embs[di]
+                    exp_box = expand_box(box, 0.30)
+                    for j, trk in enumerate(active_refs):
+                        src = trk["sources"][source_key]
+                        age = step - src["last_step"]
+                        dt = min(age, 5)
+                        pbox = src["box"]
+                        pred_box = shift_box(pbox, src["vx"] * dt, src["vy"] * dt)
+                        pbox_f = (float(pbox[0]), float(pbox[1]), float(pbox[2]), float(pbox[3]))
+                        box_f = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
 
-            for _, sim, di, ti in sorted(candidates, reverse=True):
-                if di in assigned_det or ti in assigned_trk:
+                        iou = max(box_iou_float(box_f, pbox_f), box_iou_float(box_f, pred_box))
+                        exp_iou = max(
+                            box_iou_float(exp_box, expand_box(pbox, 0.30)),
+                            box_iou_float(exp_box, (pred_box[0] - 0.30 * (pbox[2] - pbox[0]), pred_box[1] - 0.30 * (pbox[3] - pbox[1]), pred_box[2] + 0.30 * (pbox[2] - pbox[0]), pred_box[3] + 0.30 * (pbox[3] - pbox[1]))),
+                        )
+                        norm_dist = min(box_center_norm_dist(box_f, pbox_f), box_center_norm_dist(box_f, pred_box))
+                        size_ratio = box_size_ratio(box_f, pbox_f)
+                        sim = self._app_sim(emb, trk)
+
+                        strong_overlap = iou >= 0.45 and size_ratio >= 0.55 and sim >= max(0.10, self.iou_min_sim - 0.06)
+                        normal_spatial = iou >= self.iou_threshold and size_ratio >= 0.45 and sim >= self.iou_min_sim
+                        motion_bridge = (
+                            age <= 8
+                            and exp_iou >= 0.24
+                            and norm_dist <= 0.90
+                            and size_ratio >= 0.48
+                            and sim >= max(self.iou_min_sim + 0.04, self.sim_threshold - 0.14)
+                        )
+                        if strong_overlap or normal_spatial or motion_bridge:
+                            combined = 0.58 * sim + 0.32 * iou + 0.10 * exp_iou
+                            cost1[di][j] = 1.0 - combined
+                            sims1[di][j] = sim
+
+                for di, j in linear_sum_assignment_min(cost1):
+                    if cost1[di][j] < infeasible * 0.5:
+                        trk = active_refs[j]
+                        tid = trk["id"]
+                        assigned_det[di] = (tid, sims1[di][j], True)
+                        assigned_trk.add(tid)
+
+            # ------------------------------------------------------------------
+            # Pass 2: Global Re-ID Against Unassigned Confirmed Bank (Hungarian)
+            # ------------------------------------------------------------------
+            unmatched_dets = [di for di in range(n_det) if di not in assigned_det]
+            unassigned_refs = [r for r in canonical_refs if r["id"] not in assigned_trk]
+            if unmatched_dets and unassigned_refs:
+                cost2 = [[infeasible] * len(unassigned_refs) for _ in range(len(unmatched_dets))]
+                sims2 = [[-1.0] * len(unassigned_refs) for _ in range(len(unmatched_dets))]
+                for r_i, di in enumerate(unmatched_dets):
+                    box = k_boxes[di]
+                    emb = k_embs[di]
+                    box_f = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+                    for c_j, trk in enumerate(unassigned_refs):
+                        sim = self._app_sim(emb, trk)
+                        src = trk["sources"].get(source_key)
+                        near_bonus = 0.0
+                        local_th = self.sim_threshold
+                        if src is not None:
+                            age = step - src["last_step"]
+                            pbox = src["box"]
+                            pbox_f = (float(pbox[0]), float(pbox[1]), float(pbox[2]), float(pbox[3]))
+                            ndist = box_center_norm_dist(box_f, pbox_f)
+                            sratio = box_size_ratio(box_f, pbox_f)
+                            if age <= 35 and ndist <= 1.8 and sratio >= 0.50:
+                                near_bonus = 0.03
+                                local_th = max(0.28, self.sim_threshold - 0.05)
+                        if sim >= local_th:
+                            cost2[r_i][c_j] = 1.0 - (sim + near_bonus)
+                            sims2[r_i][c_j] = sim
+
+                for r_i, c_j in linear_sum_assignment_min(cost2):
+                    if cost2[r_i][c_j] < infeasible * 0.5:
+                        di = unmatched_dets[r_i]
+                        trk = unassigned_refs[c_j]
+                        tid = trk["id"]
+                        src = trk["sources"].get(source_key)
+                        if src is None or (step - src["last_step"]) > 2:
+                            self.reid_recoveries += 1
+                        assigned_det[di] = (tid, sims2[r_i][c_j], False)
+                        assigned_trk.add(tid)
+
+            # Update spatial motion and appearance memory for Pass 1 & Pass 2 matches
+            for di, (tid, sim, is_pass1) in assigned_det.items():
+                trk = self.refs[tid]
+                prev_src = trk["sources"].get(source_key)
+                prev_iou = box_iou(k_boxes[di], prev_src["box"]) if prev_src is not None else 0.0
+                self._update_source_motion(trk, source_key, k_boxes[di], step)
+                trk["hits"] += 1
+                allow_smooth_turn_update = (
+                    is_pass1 and prev_iou >= 0.52 and peer_ious[di] < 0.18 and k_confs[di] >= 0.48
+                )
+                if k_clean[di] and (sim >= self.ema_update_threshold or allow_smooth_turn_update):
+                    self._add_view(trk, k_embs[di], torch_mod, weight=max(0.5, k_confs[di]))
+
+            # ------------------------------------------------------------------
+            # Pass 3: Tentative Tracklet Buffering & Multi-Frame Re-ID Consensus
+            # ------------------------------------------------------------------
+            still_unmatched = [di for di in range(n_det) if di not in assigned_det]
+            det_tentative_map: dict[int, dict[str, Any]] = {}
+
+            if still_unmatched and tent_list:
+                cost_t = [[infeasible] * len(tent_list) for _ in range(len(still_unmatched))]
+                for r_i, di in enumerate(still_unmatched):
+                    box = k_boxes[di]
+                    emb = k_embs[di]
+                    box_f = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+                    exp_b = expand_box(box, 0.35)
+                    for c_j, tent in enumerate(tent_list):
+                        age = step - tent["last_step"]
+                        if age > self.max_tentative_age:
+                            continue
+                        tbox = tent["box"]
+                        tbox_f = (float(tbox[0]), float(tbox[1]), float(tbox[2]), float(tbox[3]))
+                        exp_iou = box_iou_float(exp_b, expand_box(tbox, 0.35))
+                        ndist = box_center_norm_dist(box_f, tbox_f)
+                        tsim = float(tent["mean"] @ emb)
+                        if exp_iou >= 0.20 or ndist <= 0.90 or tsim >= max(0.32, self.sim_threshold - 0.06):
+                            cost_t[r_i][c_j] = 1.0 - (0.55 * tsim + 0.45 * exp_iou)
+
+                for r_i, c_j in linear_sum_assignment_min(cost_t):
+                    if cost_t[r_i][c_j] < infeasible * 0.5:
+                        di = still_unmatched[r_i]
+                        tent = tent_list[c_j]
+                        w = max(0.35, k_confs[di]) * (1.2 if k_clean[di] else 0.5)
+                        tent["embs"].append(k_embs[di])
+                        tent["weights"].append(w)
+                        tent["emb_sum"] = tent["emb_sum"] + w * k_embs[di]
+                        tent["mean"] = torch_mod.nn.functional.normalize(tent["emb_sum"], dim=0)
+                        tent["box"] = k_boxes[di]
+                        tent["last_step"] = step
+                        tent["hits"] += 1
+                        if k_clean[di]:
+                            tent["clean_hits"] += 1
+                        tent["seen_with_ids"].update(assigned_trk)
+                        det_tentative_map[di] = tent
+
+            for di in still_unmatched:
+                if di in det_tentative_map:
                     continue
-                assigned_det[di] = (ti, sim)
-                assigned_trk.add(ti)
-                trk = self.refs[ti]
-                trk["boxes"][source_key] = boxes[di]
-                emb = embs[di]
-                if sim >= self.ema_update_threshold:
-                    trk["ema"] = torch_mod.nn.functional.normalize(0.85 * trk["ema"] + 0.15 * emb, dim=0)
-                    if max(float(v @ emb) for v in trk["views"]) < 0.88:
-                        trk["views"] = trk["views"][:1] + trk["views"][1:][-4:] + [emb]
+                w = max(0.35, k_confs[di]) * (1.2 if k_clean[di] else 0.5)
+                tent = {
+                    "embs": [k_embs[di]],
+                    "weights": [w],
+                    "emb_sum": (w * k_embs[di]).clone(),
+                    "mean": k_embs[di].clone(),
+                    "box": k_boxes[di],
+                    "first_step": step,
+                    "last_step": step,
+                    "hits": 1,
+                    "clean_hits": 1 if k_clean[di] else 0,
+                    "seen_with_ids": set(assigned_trk),
+                }
+                tent_list.append(tent)
+                det_tentative_map[di] = tent
 
-            output: list[tuple[tuple[int, int, int, int], str, float, bool]] = []
-            for di, (box, emb) in enumerate(zip(boxes, embs)):
+            # Multi-frame consensus Re-ID check: try to match updated tentative tracklets
+            # back to any unassigned canonical identity BEFORE minting new Person IDs.
+            active_tents = [(di, tent) for di, tent in det_tentative_map.items()]
+            reid_pool = [r for r in canonical_refs if r["id"] not in assigned_trk]
+            reidentified_tents: set[int] = set()
+            if active_tents and reid_pool:
+                cost_r = [[infeasible] * len(reid_pool) for _ in range(len(active_tents))]
+                sims_r = [[-1.0] * len(reid_pool) for _ in range(len(active_tents))]
+                for r_i, (di, tent) in enumerate(active_tents):
+                    th = max(0.28, self.sim_threshold - 0.04) if tent["hits"] >= 2 else self.sim_threshold
+                    for c_j, trk in enumerate(reid_pool):
+                        # Never match to a track that co-existed in the same frame with this tracklet
+                        if trk["id"] in tent["seen_with_ids"]:
+                            continue
+                        c_sim = self._app_sim(tent["mean"], trk)
+                        best_crop_sim = max(self._app_sim(e, trk) for e in tent["embs"])
+                        score = max(c_sim, 0.70 * c_sim + 0.30 * best_crop_sim)
+                        if score >= th:
+                            cost_r[r_i][c_j] = 1.0 - score
+                            sims_r[r_i][c_j] = score
+
+                for r_i, c_j in linear_sum_assignment_min(cost_r):
+                    if cost_r[r_i][c_j] < infeasible * 0.5:
+                        di, tent = active_tents[r_i]
+                        trk = reid_pool[c_j]
+                        tid = trk["id"]
+                        assigned_det[di] = (tid, sims_r[r_i][c_j], False)
+                        assigned_trk.add(tid)
+                        reidentified_tents.add(id(tent))
+                        self._update_source_motion(trk, source_key, k_boxes[di], step)
+                        trk["hits"] += tent["hits"]
+                        if tent["clean_hits"] > 0:
+                            self._add_view(trk, tent["mean"], torch_mod, weight=1.0)
+                        self.reid_recoveries += 1
+
+            if reidentified_tents:
+                tent_list[:] = [t for t in tent_list if id(t) not in reidentified_tents]
+
+            # Adaptive promotion of remaining tentative tracklets to confirmed new IDs
+            promoted_tents: set[int] = set()
+            tentative_outputs: dict[int, tuple[str, float]] = {}
+            cold_start = len(canonical_refs) == 0
+
+            for di, tent in active_tents:
                 if di in assigned_det:
-                    ti, score = assigned_det[di]
-                    output.append((box, f"Person {ti + 1}", score, True))
+                    continue
+                # Find best non-conflicting inactive identity similarity for adaptive confirmation
+                best_inactive = 0.0
+                for trk in canonical_refs:
+                    if trk["id"] in assigned_trk or trk["id"] in tent["seen_with_ids"]:
+                        continue
+                    s = self._app_sim(tent["mean"], trk)
+                    if s > best_inactive:
+                        best_inactive = s
+
+                should_promote = False
+                if cold_start and k_confs[di] >= 0.40:
+                    should_promote = True
                 else:
-                    self.refs.append({"ema": emb, "views": [emb], "boxes": {source_key: box}})
-                    ti = len(self.refs) - 1
-                    output.append((box, f"Person {ti + 1}", 1.0, True))
+                    if best_inactive >= self.sim_threshold - 0.10 or tent["clean_hits"] == 0:
+                        req_hits = self.min_confirm_frames + 2
+                    elif best_inactive < self.sim_threshold - 0.14 and tent["clean_hits"] >= 2:
+                        req_hits = max(2, self.min_confirm_frames - 1)
+                    else:
+                        req_hits = self.min_confirm_frames
+                    if tent["hits"] >= req_hits and (tent["clean_hits"] >= 1 or tent["hits"] >= req_hits + 2):
+                        should_promote = True
+
+                if should_promote:
+                    new_trk = self._create_confirmed(
+                        tent["embs"],
+                        tent["weights"],
+                        k_boxes[di],
+                        source_key,
+                        step,
+                        tent["seen_with_ids"] | assigned_trk,
+                        torch_mod,
+                    )
+                    assigned_det[di] = (new_trk["id"], 1.0, False)
+                    assigned_trk.add(new_trk["id"])
+                    canonical_refs.append(new_trk)
+                    promoted_tents.add(id(tent))
+                else:
+                    tentative_outputs[di] = ("Matching...", best_inactive)
+
+            if promoted_tents:
+                tent_list[:] = [t for t in tent_list if id(t) not in promoted_tents]
+            # Expire stale tentative tracklets that vanished before confirmation
+            tent_list[:] = [t for t in tent_list if (step - t["last_step"]) <= self.max_tentative_age]
+
+            # Record cannot-link between simultaneously visible, well-separated confirmed IDs
+            matched_items = list(assigned_det.items())
+            for a_idx in range(len(matched_items)):
+                di_a, (tid_a, _, _) = matched_items[a_idx]
+                for b_idx in range(a_idx + 1, len(matched_items)):
+                    di_b, (tid_b, _, _) = matched_items[b_idx]
+                    if tid_a != tid_b and box_iou(k_boxes[di_a], k_boxes[di_b]) < 0.35:
+                        self.refs[tid_a]["cannot_link"].add(tid_b)
+                        self.refs[tid_b]["cannot_link"].add(tid_a)
+
+            # ------------------------------------------------------------------
+            # Pass 4: Online Non-Overlapping Identity Consolidation (Second-Chance Merge)
+            # ------------------------------------------------------------------
+            merge_th = min(0.80, max(self.sim_threshold + 0.08, 0.48))
+            for di, (tid, sim, is_pass1) in list(assigned_det.items()):
+                if not k_clean[di]:
+                    continue
+                trk = self.refs[tid]
+                if trk["merged_into"] is not None:
+                    continue
+
+                # Case A: Younger active track just revealed a clean view matching an older inactive ID
+                if trk["hits"] >= 2:
+                    best_older: dict[str, Any] | None = None
+                    best_score = -1.0
+                    second_score = -1.0
+                    for cand in self.refs:
+                        if cand["merged_into"] is not None:
+                            continue
+                        if cand["display_id"] >= trk["display_id"]:
+                            continue
+                        if cand["id"] in assigned_trk or cand["id"] in trk["cannot_link"]:
+                            continue
+                        c_src = cand["sources"].get(source_key)
+                        if c_src is not None and (step - c_src["last_step"]) <= 2:
+                            continue
+                        c_sim = max(
+                            self._app_sim(trk["mean"], cand),
+                            self._app_sim(cand["mean"], trk),
+                            self._app_sim(trk["ema"], cand),
+                            self._app_sim(k_embs[di], cand),
+                        )
+                        if c_sim > best_score:
+                            second_score = best_score
+                            best_score = c_sim
+                            best_older = cand
+                        elif c_sim > second_score:
+                            second_score = c_sim
+                    if (
+                        best_older is not None
+                        and best_score >= merge_th
+                        and (second_score < 0.0 or (best_score - second_score) >= 0.04)
+                    ):
+                        self._merge_tracks(trk, best_older, source_key, torch_mod)
+                        assigned_trk.discard(tid)
+                        assigned_trk.add(best_older["id"])
+                        assigned_det[di] = (best_older["id"], best_score, is_pass1)
+                        continue
+
+                # Case B: Pass 2 recovered an older inactive identity directly on top of a
+                # spatially coincident younger stub from the previous frame -> absorb the stub
+                if not is_pass1 and sim >= merge_th:
+                    for stub in self.refs:
+                        if stub["merged_into"] is not None or stub["id"] == trk["id"]:
+                            continue
+                        if stub["display_id"] <= trk["display_id"]:
+                            continue
+                        if stub["id"] in assigned_trk or trk["id"] in stub["cannot_link"]:
+                            continue
+                        s_src = stub["sources"].get(source_key)
+                        if s_src is None or (step - s_src["last_step"]) != 1:
+                            continue
+                        if box_iou(k_boxes[di], s_src["box"]) >= 0.50:
+                            self._merge_tracks(stub, trk, source_key, torch_mod)
+                            # Keep the recovered identity's fresh box at current step
+                            self._update_source_motion(trk, source_key, k_boxes[di], step)
+                            break
+
+            # Build frame output
+            output: list[tuple[tuple[int, int, int, int], str, float, bool]] = []
+            for di, box in enumerate(k_boxes):
+                if di in assigned_det:
+                    tid, score, _ = assigned_det[di]
+                    disp = self.refs[tid]["display_id"]
+                    output.append((box, f"Person {disp}", score, True))
+                else:
+                    lbl, score = tentative_outputs.get(di, ("Matching...", 0.0))
+                    output.append((box, lbl, score, False))
             return output
 
 
@@ -666,17 +1423,32 @@ def run_frame_reid(
     """Detect pedestrians in `frame` and assign either local tracking IDs or gallery identities."""
     boxes_conf = detector.detect_people(frame, conf=det_conf)
     h, w = frame.shape[:2]
-    crops: list[Any] = []
-    keep: list[tuple[int, int, int, int]] = []
-    for (x1, y1, x2, y2), _ in boxes_conf:
+    raw_boxes: list[tuple[int, int, int, int]] = []
+    raw_confs: list[float] = []
+    for (x1, y1, x2, y2), conf in boxes_conf:
         x1, y1 = max(0, x1), max(0, y1)
         x2, y2 = min(w, x2), min(h, y2)
         if (x2 - x1) < min_box_px or (y2 - y1) < min_box_px:
             continue
+        raw_boxes.append((x1, y1, x2, y2))
+        raw_confs.append(float(conf))
+    if not raw_boxes:
+        if mode != "gallery" and track_bank is not None:
+            track_bank.assign([], None, reid.torch, source_key=source_key, confs=[], frame_shape=(h, w))
+        return []
+
+    # Pre-embedding duplicate/nested box suppression saves Re-ID compute too
+    kept_pre, _ = suppress_duplicate_detections(raw_boxes, raw_confs, embs=None)
+    crops: list[Any] = []
+    keep: list[tuple[int, int, int, int]] = []
+    keep_confs: list[float] = []
+    for idx in kept_pre:
+        x1, y1, x2, y2 = raw_boxes[idx]
         crop = frame[y1:y2, x1:x2]
         if crop.size > 0:
             crops.append(crop)
             keep.append((x1, y1, x2, y2))
+            keep_confs.append(raw_confs[idx])
     if not crops:
         return []
 
@@ -696,7 +1468,14 @@ def run_frame_reid(
         return out
 
     assert track_bank is not None
-    return track_bank.assign(keep, embs, reid.torch, source_key=source_key)
+    return track_bank.assign(
+        keep,
+        embs,
+        reid.torch,
+        source_key=source_key,
+        confs=keep_confs,
+        frame_shape=(h, w),
+    )
 
 
 def annotate_frame(
@@ -1474,8 +2253,9 @@ class TaskManager:
                 total_detections += n_people
                 peak_people = max(peak_people, n_people)
                 for _, lbl, score, matched in hits:
-                    sim_sum += score
-                    sim_count += 1
+                    if matched or mode == "gallery":
+                        sim_sum += score
+                        sim_count += 1
                     if matched:
                         identity_hits[lbl] = identity_hits.get(lbl, 0) + 1
 
@@ -1581,6 +2361,8 @@ class TaskManager:
                 "total_detections": total_detections,
                 "peak_people": peak_people,
                 "unique_identities": track_bank.unique_count() if mode == "tracking" else len(identity_hits),
+                "reid_recoveries": track_bank.stats()["reid_recoveries"] if mode == "tracking" else 0,
+                "consolidations": track_bank.stats()["consolidations"] if mode == "tracking" else 0,
                 "mean_similarity": round(sim_sum / sim_count, 4) if sim_count else None,
                 "sim_threshold": sim_threshold,
                 "det_conf": det_conf,
@@ -1916,9 +2698,71 @@ def discover_webcams(max_index: int = 6) -> list[dict[str, str]]:
     return found
 
 
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _trackbank_catalog_entries() -> list[dict[str, Any]]:
+    """Entries for the Kaggle-produced TrackBank videos (ground-truth benchmarks + in-the-wild clips)."""
+    entries: list[dict[str, Any]] = []
+    model_names = {"lagper": "LAGPeR", "cargo": "CARGO"}
+
+    gt_report_rel = "gt-trackbank-v1/gt_trackbank_report.json"
+    gt = _read_json(DEMOS_DIR / gt_report_rel)
+    for ds_key, ds_title in (("visdrone", "VisDrone aerial"), ("towncentre", "Oxford Town Centre CCTV")):
+        for model, model_label in model_names.items():
+            ds = (gt or {}).get("datasets", {}).get(ds_key, {})
+            mm = ds.get("models", {}).get(model)
+            if not mm:
+                continue
+            best = mm.get("trackbank_best", {})
+            entries.append(
+                {
+                    "id": f"gt-{ds_key}-{model}",
+                    "kind": "gt",
+                    "group": "Ground-truth benchmarks",
+                    "dataset": ds_key,
+                    "model": model,
+                    "title": f"{ds_title} · {model_label}",
+                    "video": f"gt-trackbank-v1/{mm['video_file']}",
+                    "poster": f"gt-trackbank-v1/{mm['keyframe_file']}",
+                    "report": gt_report_rel,
+                    "badge": f"IDF1 {best.get('idf1_pct', 0):.1f}% · τ={mm.get('selected_threshold')}",
+                }
+            )
+
+    wa_report_rel = "whatsapp-trackbank-v1/wild_trackbank_report.json"
+    wa = _read_json(DEMOS_DIR / wa_report_rel)
+    for key, entry in ((wa or {}).get("videos") or {}).items():
+        pretty = key.replace("whatsapp_", "WhatsApp ")
+        for model, model_label in model_names.items():
+            mm = entry.get("models", {}).get(model)
+            if not mm:
+                continue
+            tb = mm.get("trackbank", {})
+            entries.append(
+                {
+                    "id": f"wa-{key}-{model}",
+                    "kind": "wild",
+                    "group": "WhatsApp videos (no ground truth)",
+                    "dataset": key,
+                    "model": model,
+                    "title": f"{pretty} · {model_label}",
+                    "video": f"whatsapp-trackbank-v1/{mm['output_video']}",
+                    "poster": f"whatsapp-trackbank-v1/{mm['keyframe']}",
+                    "report": wa_report_rel,
+                    "badge": f"{tb.get('unique_ids')} IDs · peak {tb.get('peak_concurrent')} people",
+                }
+            )
+    return entries
+
+
 def build_demo_catalog() -> list[dict[str, Any]]:
     """List curated video demos present in results/video-demos/."""
-    entries = [
+    entries = _trackbank_catalog_entries() + [
         {
             "id": "towncentre-reid-v1",
             "title": "Oxford Town Centre · Distant CCTV Re-ID",
@@ -1929,17 +2773,17 @@ def build_demo_catalog() -> list[dict[str, Any]]:
         },
         {
             "id": "visdrone-human-v6",
-            "title": "VisDrone · Aerial Drone Person Tracking",
+            "title": "VisDrone · Aerial Drone Person Tracking (Baseline)",
             "video": "visdrone-human-v6/annotated_visdrone.mp4",
             "poster": "visdrone-human-v6/preview.jpg",
-            "report": "visdrone-human-v6/visdrone_gt_report.json",
+            "report": "visdrone-human-v6/ground_truth_metrics.json",
             "badge": "79.7% Prec · 95.9% ID Cons.",
         },
         {
             "id": "mars-lagper",
             "title": "MARS · Cross-Camera Re-ID (LAGPeR)",
             "video": "mars-v1/mars_lagper_annotated.mp4",
-            "poster": "mars-v1/mars_lagper_preview.png",
+            "poster": "mars-v1/lagper_preview.jpg",
             "report": "mars-v1/mars_reid_report.json",
             "badge": "73.3% Rank-1 · 81.2% mAP",
         },
@@ -1947,7 +2791,7 @@ def build_demo_catalog() -> list[dict[str, Any]]:
             "id": "mars-cargo",
             "title": "MARS · Cross-Camera Re-ID (CARGO)",
             "video": "mars-v1/mars_cargo_annotated.mp4",
-            "poster": "mars-v1/mars_cargo_preview.png",
+            "poster": "mars-v1/cargo_preview.jpg",
             "report": "mars-v1/mars_reid_report.json",
             "badge": "51.7% Rank-1 · 66.7% mAP",
         },
@@ -1955,13 +2799,15 @@ def build_demo_catalog() -> list[dict[str, Any]]:
             "id": "qualitative-v3",
             "title": "Corridor · Qualitative Same-Track Re-ID",
             "video": "qualitative-v3/annotated_secap_reid.mp4",
-            "poster": "qualitative-v3/preview.jpg",
-            "report": "qualitative-v3/demo_summary.json",
-            "badge": "Qualitative Clip",
+            "poster": "qualitative-v3/preview_5s.jpg",
+            "report": "qualitative-v3/track_reid_stats.json",
+            "badge": "7 tracks · 596 frames",
         },
     ]
     out = []
     for item in entries:
+        item.setdefault("kind", "classic")
+        item.setdefault("group", "Earlier reproduction demos")
         v_path = DEMOS_DIR / item["video"]
         if v_path.is_file():
             out.append(
@@ -1974,6 +2820,84 @@ def build_demo_catalog() -> list[dict[str, Any]]:
                 }
             )
     return out
+
+
+def build_unified_summary() -> dict[str, Any]:
+    """Aggregate all reproduced benchmarks, TrackBank video evaluations, and visual assets."""
+    cargo_eval = _read_json(REPRO_DIR / "cargo" / "CARGO" / "best-evaluation.json")
+    lagper_eval = _read_json(REPRO_DIR / "lagper" / "LAGPeR" / "best-evaluation.json")
+    gt_report = _read_json(DEMOS_DIR / "gt-trackbank-v1" / "gt_trackbank_report.json")
+    wa_report = _read_json(DEMOS_DIR / "whatsapp-trackbank-v1" / "wild_trackbank_report.json")
+    mars_report = _read_json(DEMOS_DIR / "mars-v1" / "mars_reid_report.json")
+
+    rows: list[dict[str, Any]] = []
+    if gt_report:
+        for ds_key, label in (("visdrone", "VisDrone Aerial MOT (GT)"), ("towncentre", "Oxford Town Centre CCTV (GT)")):
+            ds = gt_report.get("datasets", {}).get(ds_key)
+            if not ds:
+                continue
+            bt = ds.get("bytetrack_baseline", {})
+            lag = ds.get("models", {}).get("lagper", {})
+            car = ds.get("models", {}).get("cargo", {})
+            lb, lo = lag.get("trackbank_best", {}), lag.get("old_greedy_baseline", {})
+            cb = car.get("trackbank_best", {})
+            rows.append({
+                "benchmark": label,
+                "protocol": f"{ds['meta']['frames']}f · {lb.get('unique_gt_ids')} GT IDs",
+                "lagper": f"{lb.get('idf1_pct', 0):.1f}% IDF1 ({lb.get('idsw')} IDSW)",
+                "cargo": f"{cb.get('idf1_pct', 0):.1f}% IDF1 ({cb.get('idsw')} IDSW)",
+                "baseline": f"Legacy {lo.get('idf1_pct', 0):.1f}% · ByteTrack {bt.get('idf1_pct', 0):.1f}%",
+                "demo_id": f"gt-{ds_key}-lagper",
+            })
+
+    if wa_report:
+        for key, v in (wa_report.get("videos") or {}).items():
+            bt = v.get("bytetrack", {})
+            lag = v.get("models", {}).get("lagper", {})
+            car = v.get("models", {}).get("cargo", {})
+            ltb, log_ = lag.get("trackbank", {}), lag.get("legacy_greedy", {})
+            ctb = car.get("trackbank", {})
+            rows.append({
+                "benchmark": f"{key.replace('whatsapp_', 'WhatsApp ')} (No GT)",
+                "protocol": f"{v['meta']['frames']}f · peak {ltb.get('peak_concurrent')} people",
+                "lagper": f"{ltb.get('unique_ids')} IDs ({ltb.get('ids_per_peak')}× peak)",
+                "cargo": f"{ctb.get('unique_ids')} IDs ({ctb.get('ids_per_peak')}× peak)",
+                "baseline": f"Legacy {log_.get('unique_ids')} IDs · ByteTrack {bt.get('unique_ids')} IDs",
+                "demo_id": f"wa-{key}-lagper",
+            })
+
+    if mars_report and isinstance(mars_report.get("models"), list):
+        by_m = {m["model"]: m for m in mars_report["models"]}
+        lag_m, car_m = by_m.get("LAGPeR", {}), by_m.get("CARGO", {})
+        rows.append({
+            "benchmark": "MARS Cross-Camera Tracklets",
+            "protocol": f"{mars_report.get('identities', 60)} IDs · Cam 1 → Cam 2",
+            "lagper": f"{lag_m.get('rank1', 0):.1f}% R1 · {lag_m.get('mAP', 0):.1f}% mAP",
+            "cargo": f"{car_m.get('rank1', 0):.1f}% R1 · {car_m.get('mAP', 0):.1f}% mAP",
+            "baseline": "Zero-shot transfer",
+            "demo_id": "mars-lagper",
+        })
+
+    visuals = {
+        "cargo_training": "/reproduction/cargo/CARGO/training.png"
+        if (REPRO_DIR / "cargo" / "CARGO" / "training.png").is_file()
+        else None,
+        "lagper_training": "/reproduction/lagper/LAGPeR/training.png"
+        if (REPRO_DIR / "lagper" / "LAGPeR" / "training.png").is_file()
+        else None,
+        "towncentre_montage": "/demos/towncentre-reid-v1/reid_examples_montage.png"
+        if (DEMOS_DIR / "towncentre-reid-v1" / "reid_examples_montage.png").is_file()
+        else None,
+        "secap_arch": "/assets/Secap.png" if (ASSETS_DIR / "Secap.png").is_file() else None,
+        "lagper_views": "/assets/LAGPeR.png" if (ASSETS_DIR / "LAGPeR.png").is_file() else None,
+        "scene_overview": "/assets/scene_overview.jpg" if (ASSETS_DIR / "scene_overview.jpg").is_file() else None,
+    }
+    return {
+        "cross_benchmark": rows,
+        "cargo_eval": cargo_eval,
+        "lagper_eval": lagper_eval,
+        "visuals": visuals,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2115,12 +3039,37 @@ class SeCapHandler(SimpleHTTPRequestHandler):
 
     # ---- HTTP Verbs ----
 
+    def _maybe_redirect_legacy(self, path: str) -> bool:
+        if path in (
+            "/results.html",
+            "/demos/index.html",
+            "/demos/",
+            "/demos",
+            "/demos/gt-trackbank-v1/index.html",
+            "/demos/gt-trackbank-v1/",
+            "/demos/gt-trackbank-v1",
+        ):
+            anchor = "#benchmarks" if path == "/results.html" else "#showcase"
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", f"/{anchor}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        return False
+
+    def do_HEAD(self) -> None:
+        if self._maybe_redirect_legacy(urlparse(self.path).path):
+            return
+        super().do_HEAD()
+
     def do_GET(self) -> None:
         try:
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
 
+            if self._maybe_redirect_legacy(path):
+                return
             if path == "/api/health":
                 self._api_health()
                 return
@@ -2140,8 +3089,16 @@ class SeCapHandler(SimpleHTTPRequestHandler):
                     HTTPStatus.OK,
                     {
                         "ok": True,
-                        "showcase_url": "/demos/index.html" if (DEMOS_DIR / "index.html").is_file() else None,
                         "demos": build_demo_catalog(),
+                    },
+                )
+                return
+            if path == "/api/summary":
+                self.send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        **build_unified_summary(),
                     },
                 )
                 return
@@ -2214,13 +3171,19 @@ class SeCapHandler(SimpleHTTPRequestHandler):
                     if action == "stream":
                         self._stream_mjpeg(rec)
                         return
-            if path == "/demos" or path == "/demos/":
-                target = resolve_safe_subpath(DEMOS_DIR, "index.html")
-                self.send_file_with_range(target)
-                return
             if path.startswith("/demos/"):
                 rel = path[len("/demos/") :]
                 target = resolve_safe_subpath(DEMOS_DIR, rel)
+                self.send_file_with_range(target)
+                return
+            if path.startswith("/reproduction/"):
+                rel = path[len("/reproduction/") :]
+                target = resolve_safe_subpath(REPRO_DIR, rel)
+                self.send_file_with_range(target)
+                return
+            if path.startswith("/assets/"):
+                rel = path[len("/assets/") :]
+                target = resolve_safe_subpath(ASSETS_DIR, rel)
                 self.send_file_with_range(target)
                 return
 

@@ -1,7 +1,28 @@
 # Video demonstrations
 
-Open [`index.html`](index.html) directly in a browser for the interactive showcase
-embedding all H.264 video demos, per-demo metrics tables, and inline plots.
+Run `uv run demo/app.py` and open `http://localhost:8000` for the unified single-page
+demo combining all annotated H.264 videos (Ground-Truth TrackBank benchmarks,
+in-the-wild WhatsApp clips, and earlier MARS/VisDrone/TownCentre demos), synchronized
+plots, reproduced benchmark tables, and the live Re-ID workbench.
+
+## TrackBank ground-truth benchmarks (`gt-trackbank-v1/`)
+
+Evaluates the upgraded [`demo.app.TrackBank`](../../demo/app.py) tracker on Kaggle T4
+across both **VisDrone2019-MOT-Val** aerial footage and **Oxford Town Centre** CCTV
+with both `CARGO` and `LAGPeR`, directly compared against raw ByteTrack and the legacy
+greedy tracker (`gt_trackbank_report.json`):
+
+- **VisDrone Aerial (`464f`, 79 GT IDs):** TrackBank LAGPeR **64.06% IDF1** (vs. legacy 57.05%, ByteTrack 59.78%); TrackBank CARGO **63.32% IDF1** (vs. legacy 56.17%).
+- **Oxford Town Centre CCTV (`750f`, 47 GT IDs):** TrackBank LAGPeR **56.27% IDF1** (vs. legacy 53.10%); TrackBank CARGO **51.23% IDF1** (vs. legacy 50.23%).
+
+## TrackBank in-the-wild WhatsApp clips (`whatsapp-trackbank-v1/`)
+
+Full-frame-rate Kaggle T4 runs (`yolo11m.pt`, `τ = 0.55`, sweep `0.38 → 0.72` in
+`wild_trackbank_report.json`) on two unlabeled outdoor clips, evaluated with unsupervised
+fragmentation proxies (unique IDs vs. peak concurrent people):
+
+- **`whatsapp_2026-11-29` (`283f`, peak 10 people):** TrackBank 15 IDs (CARGO & LAGPeR, `1.50× peak`) vs. ByteTrack 26 IDs and legacy greedy 45–58 IDs.
+- **`whatsapp_2026-12-03` (`955f`, peak 6 people):** TrackBank 13–14 IDs (`2.17–2.33× peak`) vs. legacy greedy 22–31 IDs.
 
 ## MARS labelled cross-camera ReID
 

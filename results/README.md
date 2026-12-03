@@ -1,9 +1,9 @@
 # Result layout
 
-- `video-demos/`: curated, shareable H.264 annotated demo videos, compact
-  reports, and an interactive HTML showcase (`video-demos/index.html`) covering
-  Oxford Town Centre distant CCTV Re-ID, VisDrone aerial tracking, MARS
-  cross-camera Re-ID, and a qualitative corridor clip.
+- `video-demos/`: curated, shareable H.264 annotated demo videos and compact
+  JSON reports (`gt-trackbank-v1/`, `whatsapp-trackbank-v1/`, `towncentre-reid-v1/`,
+  `visdrone-human-v6/`, `mars-v1/`, `qualitative-v3/`), all presented inside the
+  unified single-page app via `uv run demo/app.py`.
 - `secap-evaluation-v10/`: curated model-evaluation metrics and failure audits.
 - `reproduction/`: compact training summaries and curves.
 - `raw/`: local Kaggle downloads retained for provenance and intentionally not

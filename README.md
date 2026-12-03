@@ -2,6 +2,16 @@
 
 Independent reproduction of SeCap for aerial-ground person re-identification, run on Kaggle with two Tesla T4 GPUs.
 
+## Unified Demo App
+
+Run one command to launch the complete presentation app — interactive showcase of all 13 Kaggle-annotated H.264 videos (Ground-Truth VisDrone & Oxford Town Centre TrackBank runs, in-the-wild WhatsApp clips, and MARS/CCTV baselines) with synced playback-cursor plots, reproduced benchmarks & training curves, and the live local Re-ID workbench:
+
+```bash
+uv run demo/app.py
+```
+
+Then open `http://localhost:8000` (see [demo/README.md](demo/README.md) for CLI flags and checkpoint setup).
+
 ## Reproduction results
 
 The CARGO model was trained for **60 epochs**. Reviewable plots, exact configurations, metrics, launch commands, and data-integrity records are versioned in [results/reproduction](results/reproduction/).
