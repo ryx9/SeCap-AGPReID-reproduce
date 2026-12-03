@@ -1,9 +1,27 @@
 # Video demonstrations
 
 Run `uv run demo/app.py` and open `http://localhost:8000` for the unified single-page
-demo combining all annotated H.264 videos (Ground-Truth TrackBank benchmarks,
-in-the-wild WhatsApp clips, and earlier MARS/VisDrone/TownCentre demos), synchronized
-plots, reproduced benchmark tables, and the live Re-ID workbench.
+demo combining all annotated H.264 videos (Multi-Camera Split-Screen WILDTRACK,
+Ground-Truth TrackBank benchmarks, in-the-wild WhatsApp clips, and earlier
+MARS/VisDrone/TownCentre demos), synchronized plots, reproduced benchmark tables,
+and the live Re-ID workbench.
+
+## Multi-camera split-screen TrackBank (`multicam-trackbank-v1/`)
+
+Runs a shared [`demo.app.TrackBank`](../../demo/app.py) across two synchronized 1080p
+cameras (**C1 + C6**, 400 frames, 298 shared GT IDs) from ETH Zurich **WILDTRACK** on
+Kaggle T4 for both `LAGPeR` and `CARGO`, rendering side-by-side `1280x448` H.264
+split-screen videos (`wildtrack_c1_c6_lagper.mp4`, `wildtrack_c1_c6_cargo.mp4`) and
+full metrics in `multicam_trackbank_report.json`:
+
+- **GT Cross-Camera Retrieval (287 shared IDs, C1 <-> C6):**
+  - **SeCap-LAGPeR:** **73.69% Rank-1**, **83.44% Rank-5**, **78.62% mAP** (`C1 -> C6`: 76.31% R1 / 81.00% mAP)
+  - **SeCap-CARGO:** **40.94% Rank-1**, **60.62% Rank-5**, **50.48% mAP**
+- **Online Multi-Camera Tracking (C1 + C6, 2 fps source):**
+  - Independent ByteTrack: 24.53% MTMC IDF1, 0.0% cross-camera agreement (388 IDs)
+  - Shared TrackBank LAGPeR (`tau=0.72`): 27.96% MTMC IDF1, 22.49% X-Cam match, 44.12% link precision (252 IDs vs 304 GT)
+  - Shared TrackBank CARGO (`tau=0.72`): 20.85% MTMC IDF1, 3.18% X-Cam match, 21.43% link precision (177 IDs)
+  - Shared pure-appearance baseline (LAGPeR, `tau=0.58`): 40.27% MTMC IDF1, 59.02% X-Cam match, 68.31% link precision (370 IDs)
 
 ## TrackBank ground-truth benchmarks (`gt-trackbank-v1/`)
 

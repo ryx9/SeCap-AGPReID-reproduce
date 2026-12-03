@@ -108,6 +108,101 @@
   // Adapters
   const f1 = (v) => (v == null ? '-' : Number(v).toFixed(1));
 
+  async function viewMulticam(d) {
+    const rep = await loadReport(d.report_url);
+    const m = rep.models[d.model];
+    const other = d.model === 'lagper' ? 'cargo' : 'lagper';
+    const om = rep.models[other];
+    const best = m.trackbank_best, obest = om.trackbank_best;
+    const old = m.legacy_greedy_shared, bt = rep.bytetrack_independent;
+    const ret = m.gt_cross_camera_retrieval || {};
+    const tl = m.timeline || {};
+    const xs = rep.seconds || [];
+    const camA = rep.cam_a || 'C1', camB = rep.cam_b || 'C6';
+    const mname = d.model === 'lagper' ? 'LAGPeR' : 'CARGO';
+    const oname = other === 'lagper' ? 'LAGPeR' : 'CARGO';
+    const sweepPts = (mk) => (rep.models[mk].threshold_sweep || []).map((r) => ({ x: r.tau, y: r.mtmc_idf1_pct }));
+    return {
+      subtitle: `${rep.dataset}, ${rep.meta.frames} synced frames @ ${rep.meta.render_fps} fps (${rep.meta.source_fps} fps source), ${rep.meta.detector}, tau=${m.selected_threshold}`,
+      fps: rep.meta.render_fps,
+      kpis: [
+        ['MTMC IDF1', `${f1(best.mtmc_idf1_pct)}%`, `legacy ${f1(old.mtmc_idf1_pct)}%, ByteTrack ${f1(bt.mtmc_idf1_pct)}%`],
+        ['X-Cam match', `${f1(best.xcam_agreement_pct)}%`, `${best.xcam_matched_gt_ids}/${best.xcam_total_detected_shared_gt_ids} shared GT IDs`],
+        ['Link precision', `${f1(best.link_precision_pct)}%`, `${best.linked_pred_correct}/${best.linked_pred_ids} linked IDs`],
+        ['GT retrieval', `${f1(ret.avg_rank1_pct)}% R1`, `mAP ${f1(ret.avg_mAP_pct)}% (${ret.shared_gt_ids || 0} IDs)`],
+        ['Identities', `${best.unique_pred_ids} / ${best.unique_gt_ids} GT`, `legacy ${old.unique_pred_ids}, BT ${bt.unique_pred_ids}`],
+      ],
+      charts: [
+        {
+          title: 'Cumulative unique IDs', sub: `Shared bank across ${camA} and ${camB}. Closer to GT (dashed) means less fragmentation.`, cursor: true,
+          draw: (svg) => lineChart(svg, [
+            { name: 'Ground truth', color: C.gt, xs, ys: rep.gt_cum_ids || [], dash: '5 4' },
+            { name: 'Legacy greedy', color: C.old, xs, ys: tl.legacy_cum_ids || [] },
+            { name: 'ByteTrack (indep.)', color: C.bt, xs, ys: bt.cum_ids || [] },
+            { name: `TrackBank ${mname}`, color: C.tb, xs, ys: tl.trackbank_cum_ids || [], width: 2.4 },
+          ], { xfmt: (v) => `${v.toFixed(0)}s` }),
+          legend: [['Ground truth', C.gt], ['Legacy greedy', C.old], ['ByteTrack (indep.)', C.bt], [`TrackBank ${mname}`, C.tb]],
+        },
+        {
+          title: 'MTMC IDF1 and X-Cam match', sub: 'Unified two-camera tracking and cross-camera ID agreement (%).',
+          draw: (svg) => barChart(svg, [
+            { name: 'BT IDF1', value: bt.mtmc_idf1_pct, color: C.bt, dim: true },
+            { name: 'Old IDF1', value: old.mtmc_idf1_pct, color: C.old, dim: true },
+            { name: `TB ${mname}`, value: best.mtmc_idf1_pct, color: C.tb },
+            { name: 'Old X-Cam', value: old.xcam_agreement_pct, color: C.alt, dim: true },
+            { name: 'TB X-Cam', value: best.xcam_agreement_pct, color: C.teal },
+          ], { yfmt: (v) => `${v.toFixed(0)}%`, valfmt: (v) => `${v.toFixed(1)}%` }),
+        },
+        {
+          title: 'MTMC IDF1 vs threshold tau', sub: 'Shared TrackBank threshold sweep across both checkpoints.',
+          draw: (svg) => {
+            const a = sweepPts(d.model), b = sweepPts(other);
+            lineChart(svg, [
+              { name: mname, color: C.tb, xs: a.map((p) => p.x), ys: a.map((p) => p.y), width: 2.4 },
+              { name: oname, color: C.alt, xs: b.map((p) => p.x), ys: b.map((p) => p.y) },
+            ], { xfmt: (v) => v.toFixed(2), yfmt: (v) => v.toFixed(0), markers: true, ymax: 100 });
+          },
+          legend: [[mname, C.tb], [oname, C.alt]],
+        },
+        {
+          title: 'Cross-camera overlap over time', sub: 'Toggle view on the right.',
+          modes: [
+            {
+              key: 'shared', label: 'Shared now', cursor: true,
+              draw: (svg) => lineChart(svg, [
+                { name: 'GT shared', color: C.gt, xs, ys: tl.gt_shared_now || [], dash: '5 4' },
+                { name: 'TrackBank linked', color: C.tb, xs, ys: tl.shared_now || [], area: true },
+              ], { xfmt: (v) => `${v.toFixed(0)}s` }),
+              legend: [['GT in both views', C.gt], ['Same ID in both views', C.tb]],
+            },
+            {
+              key: 'agree', label: 'Match %', cursor: true,
+              draw: (svg) => lineChart(svg, [
+                { name: 'X-Cam match %', color: C.teal, xs, ys: tl.xcam_agreement_frame || [], area: true, width: 2.0 },
+              ], { xfmt: (v) => `${v.toFixed(0)}s`, yfmt: (v) => `${v.toFixed(0)}%`, ymax: 100 }),
+              legend: [['Frame X-Cam ID match %', C.teal]],
+            },
+            {
+              key: 'linked', label: 'Linked IDs', cursor: true,
+              draw: (svg) => lineChart(svg, [
+                { name: 'Linked across views', color: C.tb, xs, ys: tl.trackbank_cum_xcam_ids || [], area: true, width: 2.2 },
+              ], { xfmt: (v) => `${v.toFixed(0)}s` }),
+              legend: [['Cumulative IDs seen in both cameras', C.tb]],
+            },
+          ],
+        },
+      ],
+      tableHead: ['Method', 'MTMC IDF1', `${camA} IDF1`, `${camB} IDF1`, 'X-Cam match %', 'Link prec %', 'Pred IDs'],
+      tableRows: [
+        [`TrackBank ${mname} (tau=${m.selected_threshold})`, f1(best.mtmc_idf1_pct), f1(best.cam_a_idf1_pct), f1(best.cam_b_idf1_pct), f1(best.xcam_agreement_pct), f1(best.link_precision_pct), best.unique_pred_ids, true],
+        [`TrackBank ${oname} (tau=${om.selected_threshold})`, f1(obest.mtmc_idf1_pct), f1(obest.cam_a_idf1_pct), f1(obest.cam_b_idf1_pct), f1(obest.xcam_agreement_pct), f1(obest.link_precision_pct), obest.unique_pred_ids],
+        [`Legacy greedy ${mname}`, f1(old.mtmc_idf1_pct), f1(old.cam_a_idf1_pct), f1(old.cam_b_idf1_pct), f1(old.xcam_agreement_pct), f1(old.link_precision_pct), old.unique_pred_ids],
+        ['Independent ByteTrack', f1(bt.mtmc_idf1_pct), f1(bt.cam_a_idf1_pct), f1(bt.cam_b_idf1_pct), f1(bt.xcam_agreement_pct), '-', bt.unique_pred_ids],
+      ],
+      note: `Ground truth: ${rep.meta.gt_ids_cam_a} IDs in ${camA}, ${rep.meta.gt_ids_cam_b} in ${camB}, ${rep.meta.gt_ids_shared} shared across both cameras (${rep.meta.gt_ids_union} union). Matching colors and P# tags mark identical predicted IDs across both panels; + denotes simultaneous cross-camera link.`,
+    };
+  }
+
   async function viewGT(d) {
     const rep = await loadReport(d.report_url);
     const ds = rep.datasets[d.dataset];
@@ -474,7 +569,12 @@
       (d.report_url ? `<a class="btn btn-secondary btn-sm" href="${esc(d.report_url)}" target="_blank" rel="noopener">JSON</a>` : '');
     $('#sc-sub').textContent = 'Loading metrics...';
     try {
-      const view = await (d.kind === 'gt' ? viewGT(d) : d.kind === 'wild' ? viewWild(d) : viewClassic(d));
+      const view = await (
+        d.kind === 'multicam' ? viewMulticam(d)
+          : d.kind === 'gt' ? viewGT(d)
+            : d.kind === 'wild' ? viewWild(d)
+              : viewClassic(d)
+      );
       if (state.current !== d) return;
       state.view = view;
       renderView(view);

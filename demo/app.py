@@ -676,7 +676,7 @@ def box_size_ratio(
 
 
 def linear_sum_assignment_min(cost_matrix: list[list[float]]) -> list[tuple[int, int]]:
-    """Zero-dependency exact minimum-cost linear assignment (Hungarian algorithm).
+    """Exact minimum-cost linear assignment (scipy C++ solver with zero-dependency fallback).
 
     Handles rectangular matrices of any shape (rows <= cols or rows > cols).
     """
@@ -686,6 +686,13 @@ def linear_sum_assignment_min(cost_matrix: list[list[float]]) -> list[tuple[int,
     n_cols = len(cost_matrix[0])
     if n_cols == 0:
         return []
+    try:
+        from scipy.optimize import linear_sum_assignment as _scipy_lsa
+
+        rows, cols = _scipy_lsa(cost_matrix)
+        return [(int(r), int(c)) for r, c in zip(rows, cols)]
+    except Exception:
+        pass
 
     transposed = False
     if n_rows > n_cols:
@@ -891,6 +898,57 @@ class TrackBank:
             0.50 * ema_sim + 0.50 * mean_sim,
         )
 
+    @staticmethod
+    def _app_sim_matrix(
+        query_embs: list[Any],
+        trks: list[dict[str, Any]],
+        torch_mod: Any,
+    ) -> list[list[float]]:
+        """Vectorized exact equivalent of _app_sim(q, trk) for all (q, trk) pairs."""
+        if not query_embs or not trks:
+            return []
+        with torch_mod.no_grad():
+            q_mat = torch_mod.stack(query_embs, dim=0)
+            ema_mat = torch_mod.stack([t["ema"] for t in trks], dim=0)
+            mean_mat = torch_mod.stack([t["mean"] for t in trks], dim=0)
+            ema_s = q_mat @ ema_mat.T
+            mean_s = q_mat @ mean_mat.T
+
+            v_mats = [t["views_mat"] for t in trks]
+            counts = [int(vm.shape[0]) for vm in v_mats]
+            all_v = torch_mod.cat(v_mats, dim=0)
+            v_s = q_mat @ all_v.T
+
+            if all(c == 1 for c in counts):
+                a = 0.45 * v_s + 0.35 * ema_s + 0.20 * mean_s
+                b = 0.50 * ema_s + 0.50 * mean_s
+                return torch_mod.maximum(a, b).tolist()
+
+            n_q = len(query_embs)
+            n_t = len(trks)
+            best_v = torch_mod.empty((n_q, n_t), dtype=ema_s.dtype, device=ema_s.device)
+            top_m = torch_mod.empty((n_q, n_t), dtype=ema_s.dtype, device=ema_s.device)
+            multi_mask = torch_mod.zeros((1, n_t), dtype=torch_mod.bool, device=ema_s.device)
+            chunks = torch_mod.split(v_s, counts, dim=1)
+            for ti, (chunk, c) in enumerate(zip(chunks, counts)):
+                if c == 1:
+                    col = chunk[:, 0]
+                    best_v[:, ti] = col
+                    top_m[:, ti] = col
+                else:
+                    multi_mask[0, ti] = True
+                    tk = 3 if c >= 3 else c
+                    top_vals = torch_mod.topk(chunk, k=tk, dim=1).values
+                    best_v[:, ti] = top_vals[:, 0]
+                    top_m[:, ti] = top_vals.mean(dim=1)
+
+            a = 0.45 * best_v + 0.35 * ema_s + 0.20 * mean_s
+            b = 0.55 * best_v + 0.45 * top_m
+            d = 0.50 * ema_s + 0.50 * mean_s
+            res_single = torch_mod.maximum(a, d)
+            res_multi = torch_mod.maximum(res_single, b)
+            return torch_mod.where(multi_mask, res_multi, res_single).tolist()
+
     def _add_view(self, trk: dict[str, Any], emb: Any, torch_mod: Any, *, weight: float = 1.0) -> None:
         trk["ema"] = torch_mod.nn.functional.normalize(0.88 * trk["ema"] + 0.12 * emb, dim=0)
         trk["emb_sum"] = trk["emb_sum"] + weight * emb
@@ -898,22 +956,24 @@ class TrackBank:
         trk["mean"] = torch_mod.nn.functional.normalize(trk["emb_sum"], dim=0)
 
         views = trk["views"]
-        max_v_sim = max(float(v @ emb) for v in views)
+        max_v_sim = float((trk["views_mat"] @ emb).max())
         if max_v_sim < 0.85:
             if len(views) < self.max_views:
                 views.append(emb)
             else:
                 # Replace the most redundant non-anchor exemplar to preserve viewpoint diversity
+                vm = trk["views_mat"]
+                sim_vv = (vm @ vm.T).tolist()
                 best_replace = 1
                 highest_redundancy = -1.0
                 for vi in range(1, len(views)):
-                    redundancy = max(
-                        float(views[vi] @ views[vj]) for vj in range(len(views)) if vj != vi
-                    )
+                    row = sim_vv[vi]
+                    redundancy = max(row[vj] for vj in range(len(views)) if vj != vi)
                     if redundancy > highest_redundancy:
                         highest_redundancy = redundancy
                         best_replace = vi
                 views[best_replace] = emb
+            trk["views_mat"] = torch_mod.stack(views, dim=0)
 
     @staticmethod
     def _update_source_motion(
@@ -974,6 +1034,7 @@ class TrackBank:
             "emb_sum": emb_sum.clone(),
             "emb_weight": float(sum(weights_list)),
             "views": views,
+            "views_mat": torch_mod.stack(views, dim=0),
             "sources": {source_key: {"box": box, "vx": 0.0, "vy": 0.0, "last_step": step}},
             "hits": len(embs_list),
             "cannot_link": set(cannot_link),
@@ -997,9 +1058,13 @@ class TrackBank:
         older["emb_weight"] += newer["emb_weight"]
         older["mean"] = torch_mod.nn.functional.normalize(older["emb_sum"], dim=0)
         older["ema"] = torch_mod.nn.functional.normalize(0.70 * older["ema"] + 0.30 * newer["ema"], dim=0)
+        added_view = False
         for v in newer["views"]:
             if len(older["views"]) < self.max_views and max(float(ov @ v) for ov in older["views"]) < 0.85:
                 older["views"].append(v)
+                added_view = True
+        if added_view:
+            older["views_mat"] = torch_mod.stack(older["views"], dim=0)
         older["hits"] += newer["hits"]
         older["cannot_link"].update(newer["cannot_link"])
         older["cannot_link"].discard(older["id"])
@@ -1066,12 +1131,14 @@ class TrackBank:
                 and 1 <= (step - r["sources"][source_key]["last_step"]) <= self.max_spatial_age
             ]
             if active_refs:
+                sim_mat1 = self._app_sim_matrix(k_embs, active_refs, torch_mod)
                 cost1 = [[infeasible] * len(active_refs) for _ in range(n_det)]
                 sims1 = [[-1.0] * len(active_refs) for _ in range(n_det)]
                 for di in range(n_det):
                     box = k_boxes[di]
-                    emb = k_embs[di]
                     exp_box = expand_box(box, 0.30)
+                    box_f = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+                    sim_row1 = sim_mat1[di]
                     for j, trk in enumerate(active_refs):
                         src = trk["sources"][source_key]
                         age = step - src["last_step"]
@@ -1079,7 +1146,6 @@ class TrackBank:
                         pbox = src["box"]
                         pred_box = shift_box(pbox, src["vx"] * dt, src["vy"] * dt)
                         pbox_f = (float(pbox[0]), float(pbox[1]), float(pbox[2]), float(pbox[3]))
-                        box_f = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
 
                         iou = max(box_iou_float(box_f, pbox_f), box_iou_float(box_f, pred_box))
                         exp_iou = max(
@@ -1088,7 +1154,7 @@ class TrackBank:
                         )
                         norm_dist = min(box_center_norm_dist(box_f, pbox_f), box_center_norm_dist(box_f, pred_box))
                         size_ratio = box_size_ratio(box_f, pbox_f)
-                        sim = self._app_sim(emb, trk)
+                        sim = sim_row1[j]
 
                         strong_overlap = iou >= 0.45 and size_ratio >= 0.55 and sim >= max(0.10, self.iou_min_sim - 0.06)
                         normal_spatial = iou >= self.iou_threshold and size_ratio >= 0.45 and sim >= self.iou_min_sim
@@ -1117,14 +1183,15 @@ class TrackBank:
             unmatched_dets = [di for di in range(n_det) if di not in assigned_det]
             unassigned_refs = [r for r in canonical_refs if r["id"] not in assigned_trk]
             if unmatched_dets and unassigned_refs:
+                sim_mat2 = self._app_sim_matrix([k_embs[di] for di in unmatched_dets], unassigned_refs, torch_mod)
                 cost2 = [[infeasible] * len(unassigned_refs) for _ in range(len(unmatched_dets))]
                 sims2 = [[-1.0] * len(unassigned_refs) for _ in range(len(unmatched_dets))]
                 for r_i, di in enumerate(unmatched_dets):
                     box = k_boxes[di]
-                    emb = k_embs[di]
                     box_f = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+                    sim_row2 = sim_mat2[r_i]
                     for c_j, trk in enumerate(unassigned_refs):
-                        sim = self._app_sim(emb, trk)
+                        sim = sim_row2[c_j]
                         src = trk["sources"].get(source_key)
                         near_bonus = 0.0
                         local_th = self.sim_threshold
@@ -1231,17 +1298,29 @@ class TrackBank:
             active_tents = [(di, tent) for di, tent in det_tentative_map.items()]
             reid_pool = [r for r in canonical_refs if r["id"] not in assigned_trk]
             reidentified_tents: set[int] = set()
+            tent_mean_sims: list[list[float]] = []
             if active_tents and reid_pool:
+                tent_mean_sims = self._app_sim_matrix([tent["mean"] for _, tent in active_tents], reid_pool, torch_mod)
+                all_tent_embs: list[Any] = []
+                tent_emb_ranges: list[tuple[int, int]] = []
+                for _, tent in active_tents:
+                    s0 = len(all_tent_embs)
+                    all_tent_embs.extend(tent["embs"])
+                    tent_emb_ranges.append((s0, len(all_tent_embs)))
+                tent_crop_sims = self._app_sim_matrix(all_tent_embs, reid_pool, torch_mod)
+
                 cost_r = [[infeasible] * len(reid_pool) for _ in range(len(active_tents))]
                 sims_r = [[-1.0] * len(reid_pool) for _ in range(len(active_tents))]
                 for r_i, (di, tent) in enumerate(active_tents):
                     th = max(0.28, self.sim_threshold - 0.04) if tent["hits"] >= 2 else self.sim_threshold
+                    m_row = tent_mean_sims[r_i]
+                    e0, e1 = tent_emb_ranges[r_i]
                     for c_j, trk in enumerate(reid_pool):
                         # Never match to a track that co-existed in the same frame with this tracklet
                         if trk["id"] in tent["seen_with_ids"]:
                             continue
-                        c_sim = self._app_sim(tent["mean"], trk)
-                        best_crop_sim = max(self._app_sim(e, trk) for e in tent["embs"])
+                        c_sim = m_row[c_j]
+                        best_crop_sim = max(tent_crop_sims[ei][c_j] for ei in range(e0, e1))
                         score = max(c_sim, 0.70 * c_sim + 0.30 * best_crop_sim)
                         if score >= th:
                             cost_r[r_i][c_j] = 1.0 - score
@@ -1269,17 +1348,19 @@ class TrackBank:
             tentative_outputs: dict[int, tuple[str, float]] = {}
             cold_start = len(canonical_refs) == 0
 
-            for di, tent in active_tents:
+            for r_i, (di, tent) in enumerate(active_tents):
                 if di in assigned_det:
                     continue
                 # Find best non-conflicting inactive identity similarity for adaptive confirmation
                 best_inactive = 0.0
-                for trk in canonical_refs:
-                    if trk["id"] in assigned_trk or trk["id"] in tent["seen_with_ids"]:
-                        continue
-                    s = self._app_sim(tent["mean"], trk)
-                    if s > best_inactive:
-                        best_inactive = s
+                if tent_mean_sims:
+                    m_row = tent_mean_sims[r_i]
+                    for c_j, trk in enumerate(reid_pool):
+                        if trk["id"] in assigned_trk or trk["id"] in tent["seen_with_ids"]:
+                            continue
+                        s = m_row[c_j]
+                        if s > best_inactive:
+                            best_inactive = s
 
                 should_promote = False
                 if cold_start and k_confs[di] >= 0.40:
@@ -1330,34 +1411,58 @@ class TrackBank:
             # Pass 4: Online Non-Overlapping Identity Consolidation (Second-Chance Merge)
             # ------------------------------------------------------------------
             merge_th = min(0.80, max(self.sim_threshold + 0.08, 0.48))
+            clean_active_list: list[tuple[int, int, float, bool, dict[str, Any]]] = []
             for di, (tid, sim, is_pass1) in list(assigned_det.items()):
                 if not k_clean[di]:
                     continue
                 trk = self.refs[tid]
                 if trk["merged_into"] is not None:
                     continue
+                clean_active_list.append((di, tid, sim, is_pass1, trk))
+
+            inactive_cands = [
+                cand
+                for cand in self.refs
+                if cand["merged_into"] is None
+                and cand["id"] not in assigned_trk
+                and not (source_key in cand["sources"] and (step - cand["sources"][source_key]["last_step"]) <= 2)
+            ]
+
+            case_a_entries = [(di, tid, sim, is_pass1, trk) for (di, tid, sim, is_pass1, trk) in clean_active_list if trk["hits"] >= 2]
+            s_mean_cand: list[list[float]] = []
+            s_ema_cand: list[list[float]] = []
+            s_emb_cand: list[list[float]] = []
+            s_cand_trk: list[list[float]] = []
+            if case_a_entries and inactive_cands:
+                ca_trks = [x[4] for x in case_a_entries]
+                s_mean_cand = self._app_sim_matrix([t["mean"] for t in ca_trks], inactive_cands, torch_mod)
+                s_ema_cand = self._app_sim_matrix([t["ema"] for t in ca_trks], inactive_cands, torch_mod)
+                s_emb_cand = self._app_sim_matrix([k_embs[x[0]] for x in case_a_entries], inactive_cands, torch_mod)
+                s_cand_trk = self._app_sim_matrix([c["mean"] for c in inactive_cands], ca_trks, torch_mod)
+
+            case_a_idx_map = {x[0]: idx for idx, x in enumerate(case_a_entries)}
+
+            for di, tid, sim, is_pass1, trk in clean_active_list:
+                if trk["merged_into"] is not None:
+                    continue
 
                 # Case A: Younger active track just revealed a clean view matching an older inactive ID
-                if trk["hits"] >= 2:
+                ca_i = case_a_idx_map.get(di)
+                if ca_i is not None and inactive_cands:
                     best_older: dict[str, Any] | None = None
                     best_score = -1.0
                     second_score = -1.0
-                    for cand in self.refs:
+                    rm = s_mean_cand[ca_i]
+                    re_ = s_ema_cand[ca_i]
+                    rk = s_emb_cand[ca_i]
+                    for ci, cand in enumerate(inactive_cands):
                         if cand["merged_into"] is not None:
                             continue
                         if cand["display_id"] >= trk["display_id"]:
                             continue
                         if cand["id"] in assigned_trk or cand["id"] in trk["cannot_link"]:
                             continue
-                        c_src = cand["sources"].get(source_key)
-                        if c_src is not None and (step - c_src["last_step"]) <= 2:
-                            continue
-                        c_sim = max(
-                            self._app_sim(trk["mean"], cand),
-                            self._app_sim(cand["mean"], trk),
-                            self._app_sim(trk["ema"], cand),
-                            self._app_sim(k_embs[di], cand),
-                        )
+                        c_sim = max(rm[ci], s_cand_trk[ci][ca_i], re_[ci], rk[ci])
                         if c_sim > best_score:
                             second_score = best_score
                             best_score = c_sim
@@ -2706,9 +2811,34 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 
 def _trackbank_catalog_entries() -> list[dict[str, Any]]:
-    """Entries for the Kaggle-produced TrackBank videos (ground-truth benchmarks + in-the-wild clips)."""
+    """Entries for the Kaggle-produced TrackBank videos (multi-camera, ground-truth, and in-the-wild)."""
     entries: list[dict[str, Any]] = []
     model_names = {"lagper": "LAGPeR", "cargo": "CARGO"}
+
+    mc_report_rel = "multicam-trackbank-v1/multicam_trackbank_report.json"
+    mc = _read_json(DEMOS_DIR / mc_report_rel)
+    if mc:
+        cam_a = mc.get("cam_a", "C1")
+        cam_b = mc.get("cam_b", "C6")
+        for model, model_label in model_names.items():
+            mm = (mc.get("models") or {}).get(model)
+            if not mm:
+                continue
+            best = mm.get("trackbank_best", {})
+            entries.append(
+                {
+                    "id": f"mc-wildtrack-{model}",
+                    "kind": "multicam",
+                    "group": "Multi-camera split-screen",
+                    "dataset": "wildtrack_c1_c6",
+                    "model": model,
+                    "title": f"WILDTRACK {cam_a} + {cam_b} ({model_label})",
+                    "video": f"multicam-trackbank-v1/{mm['video_file']}",
+                    "poster": f"multicam-trackbank-v1/{mm['keyframe_file']}",
+                    "report": mc_report_rel,
+                    "badge": f"MTMC IDF1 {best.get('mtmc_idf1_pct', 0):.1f}%, X-Cam {best.get('xcam_agreement_pct', 0):.1f}%",
+                }
+            )
 
     gt_report_rel = "gt-trackbank-v1/gt_trackbank_report.json"
     gt = _read_json(DEMOS_DIR / gt_report_rel)
@@ -2826,11 +2956,28 @@ def build_unified_summary() -> dict[str, Any]:
     """Aggregate benchmark reports, TrackBank video evaluations, and visual assets."""
     cargo_eval = _read_json(REPRO_DIR / "cargo" / "CARGO" / "best-evaluation.json")
     lagper_eval = _read_json(REPRO_DIR / "lagper" / "LAGPeR" / "best-evaluation.json")
+    mc_report = _read_json(DEMOS_DIR / "multicam-trackbank-v1" / "multicam_trackbank_report.json")
     gt_report = _read_json(DEMOS_DIR / "gt-trackbank-v1" / "gt_trackbank_report.json")
     wa_report = _read_json(DEMOS_DIR / "whatsapp-trackbank-v1" / "wild_trackbank_report.json")
     mars_report = _read_json(DEMOS_DIR / "mars-v1" / "mars_reid_report.json")
 
     rows: list[dict[str, Any]] = []
+    if mc_report:
+        bt = mc_report.get("bytetrack_independent", {})
+        lag = (mc_report.get("models") or {}).get("lagper", {})
+        car = (mc_report.get("models") or {}).get("cargo", {})
+        lb, lo = lag.get("trackbank_best", {}), lag.get("legacy_greedy_shared", {})
+        cb = car.get("trackbank_best", {})
+        meta = mc_report.get("meta", {})
+        rows.append({
+            "benchmark": f"{mc_report.get('dataset', 'ETH WILDTRACK (C1 + C6)')} Multi-Cam",
+            "protocol": f"{meta.get('frames')}f synced, {meta.get('gt_ids_shared')} shared GT IDs",
+            "lagper": f"{lb.get('mtmc_idf1_pct', 0):.1f}% MTMC IDF1 ({lb.get('xcam_agreement_pct', 0):.1f}% X-Cam)",
+            "cargo": f"{cb.get('mtmc_idf1_pct', 0):.1f}% MTMC IDF1 ({cb.get('xcam_agreement_pct', 0):.1f}% X-Cam)",
+            "baseline": f"Legacy {lo.get('mtmc_idf1_pct', 0):.1f}%, ByteTrack {bt.get('mtmc_idf1_pct', 0):.1f}% (0% X-Cam)",
+            "demo_id": "mc-wildtrack-lagper",
+        })
+
     if gt_report:
         for ds_key, label in (("visdrone", "VisDrone Aerial MOT (GT)"), ("towncentre", "Oxford Town Centre CCTV (GT)")):
             ds = gt_report.get("datasets", {}).get(ds_key)
