@@ -2723,14 +2723,14 @@ def _trackbank_catalog_entries() -> list[dict[str, Any]]:
                 {
                     "id": f"gt-{ds_key}-{model}",
                     "kind": "gt",
-                    "group": "Ground-truth benchmarks",
+                    "group": "Ground truth",
                     "dataset": ds_key,
                     "model": model,
-                    "title": f"{ds_title} · {model_label}",
+                    "title": f"{ds_title} ({model_label})",
                     "video": f"gt-trackbank-v1/{mm['video_file']}",
                     "poster": f"gt-trackbank-v1/{mm['keyframe_file']}",
                     "report": gt_report_rel,
-                    "badge": f"IDF1 {best.get('idf1_pct', 0):.1f}% · τ={mm.get('selected_threshold')}",
+                    "badge": f"IDF1 {best.get('idf1_pct', 0):.1f}%, tau={mm.get('selected_threshold')}",
                 }
             )
 
@@ -2747,67 +2747,67 @@ def _trackbank_catalog_entries() -> list[dict[str, Any]]:
                 {
                     "id": f"wa-{key}-{model}",
                     "kind": "wild",
-                    "group": "WhatsApp videos (no ground truth)",
+                    "group": "WhatsApp (no ground truth)",
                     "dataset": key,
                     "model": model,
-                    "title": f"{pretty} · {model_label}",
+                    "title": f"{pretty} ({model_label})",
                     "video": f"whatsapp-trackbank-v1/{mm['output_video']}",
                     "poster": f"whatsapp-trackbank-v1/{mm['keyframe']}",
                     "report": wa_report_rel,
-                    "badge": f"{tb.get('unique_ids')} IDs · peak {tb.get('peak_concurrent')} people",
+                    "badge": f"{tb.get('unique_ids')} IDs, peak {tb.get('peak_concurrent')}",
                 }
             )
     return entries
 
 
 def build_demo_catalog() -> list[dict[str, Any]]:
-    """List curated video demos present in results/video-demos/."""
+    """List video demos present in results/video-demos/."""
     entries = _trackbank_catalog_entries() + [
         {
             "id": "towncentre-reid-v1",
-            "title": "Oxford Town Centre · Distant CCTV Re-ID",
+            "title": "Oxford Town Centre CCTV Re-ID",
             "video": "towncentre-reid-v1/annotated_towncentre_secap_reid.mp4",
             "poster": "towncentre-reid-v1/keyframe_annotated.png",
             "report": "towncentre-reid-v1/towncentre_secap_reid_report.json",
-            "badge": "80.56% Rank-1 · 88.06% mAP",
+            "badge": "80.56% R1, 88.06% mAP",
         },
         {
             "id": "visdrone-human-v6",
-            "title": "VisDrone · Aerial Drone Person Tracking (Baseline)",
+            "title": "VisDrone aerial baseline",
             "video": "visdrone-human-v6/annotated_visdrone.mp4",
             "poster": "visdrone-human-v6/preview.jpg",
             "report": "visdrone-human-v6/ground_truth_metrics.json",
-            "badge": "79.7% Prec · 95.9% ID Cons.",
+            "badge": "79.7% Prec, 95.9% ID cons.",
         },
         {
             "id": "mars-lagper",
-            "title": "MARS · Cross-Camera Re-ID (LAGPeR)",
+            "title": "MARS cross-camera (LAGPeR)",
             "video": "mars-v1/mars_lagper_annotated.mp4",
             "poster": "mars-v1/lagper_preview.jpg",
             "report": "mars-v1/mars_reid_report.json",
-            "badge": "73.3% Rank-1 · 81.2% mAP",
+            "badge": "73.3% R1, 81.2% mAP",
         },
         {
             "id": "mars-cargo",
-            "title": "MARS · Cross-Camera Re-ID (CARGO)",
+            "title": "MARS cross-camera (CARGO)",
             "video": "mars-v1/mars_cargo_annotated.mp4",
             "poster": "mars-v1/cargo_preview.jpg",
             "report": "mars-v1/mars_reid_report.json",
-            "badge": "51.7% Rank-1 · 66.7% mAP",
+            "badge": "51.7% R1, 66.7% mAP",
         },
         {
             "id": "qualitative-v3",
-            "title": "Corridor · Qualitative Same-Track Re-ID",
+            "title": "Corridor qualitative Re-ID",
             "video": "qualitative-v3/annotated_secap_reid.mp4",
             "poster": "qualitative-v3/preview_5s.jpg",
             "report": "qualitative-v3/track_reid_stats.json",
-            "badge": "7 tracks · 596 frames",
+            "badge": "7 tracks, 596 frames",
         },
     ]
     out = []
     for item in entries:
         item.setdefault("kind", "classic")
-        item.setdefault("group", "Earlier reproduction demos")
+        item.setdefault("group", "Earlier demos")
         v_path = DEMOS_DIR / item["video"]
         if v_path.is_file():
             out.append(
@@ -2823,7 +2823,7 @@ def build_demo_catalog() -> list[dict[str, Any]]:
 
 
 def build_unified_summary() -> dict[str, Any]:
-    """Aggregate all reproduced benchmarks, TrackBank video evaluations, and visual assets."""
+    """Aggregate benchmark reports, TrackBank video evaluations, and visual assets."""
     cargo_eval = _read_json(REPRO_DIR / "cargo" / "CARGO" / "best-evaluation.json")
     lagper_eval = _read_json(REPRO_DIR / "lagper" / "LAGPeR" / "best-evaluation.json")
     gt_report = _read_json(DEMOS_DIR / "gt-trackbank-v1" / "gt_trackbank_report.json")
@@ -2843,10 +2843,10 @@ def build_unified_summary() -> dict[str, Any]:
             cb = car.get("trackbank_best", {})
             rows.append({
                 "benchmark": label,
-                "protocol": f"{ds['meta']['frames']}f · {lb.get('unique_gt_ids')} GT IDs",
+                "protocol": f"{ds['meta']['frames']}f, {lb.get('unique_gt_ids')} GT IDs",
                 "lagper": f"{lb.get('idf1_pct', 0):.1f}% IDF1 ({lb.get('idsw')} IDSW)",
                 "cargo": f"{cb.get('idf1_pct', 0):.1f}% IDF1 ({cb.get('idsw')} IDSW)",
-                "baseline": f"Legacy {lo.get('idf1_pct', 0):.1f}% · ByteTrack {bt.get('idf1_pct', 0):.1f}%",
+                "baseline": f"Legacy {lo.get('idf1_pct', 0):.1f}%, ByteTrack {bt.get('idf1_pct', 0):.1f}%",
                 "demo_id": f"gt-{ds_key}-lagper",
             })
 
@@ -2858,11 +2858,11 @@ def build_unified_summary() -> dict[str, Any]:
             ltb, log_ = lag.get("trackbank", {}), lag.get("legacy_greedy", {})
             ctb = car.get("trackbank", {})
             rows.append({
-                "benchmark": f"{key.replace('whatsapp_', 'WhatsApp ')} (No GT)",
-                "protocol": f"{v['meta']['frames']}f · peak {ltb.get('peak_concurrent')} people",
-                "lagper": f"{ltb.get('unique_ids')} IDs ({ltb.get('ids_per_peak')}× peak)",
-                "cargo": f"{ctb.get('unique_ids')} IDs ({ctb.get('ids_per_peak')}× peak)",
-                "baseline": f"Legacy {log_.get('unique_ids')} IDs · ByteTrack {bt.get('unique_ids')} IDs",
+                "benchmark": f"{key.replace('whatsapp_', 'WhatsApp ')} (no GT)",
+                "protocol": f"{v['meta']['frames']}f, peak {ltb.get('peak_concurrent')}",
+                "lagper": f"{ltb.get('unique_ids')} IDs ({ltb.get('ids_per_peak')}x peak)",
+                "cargo": f"{ctb.get('unique_ids')} IDs ({ctb.get('ids_per_peak')}x peak)",
+                "baseline": f"Legacy {log_.get('unique_ids')} IDs, ByteTrack {bt.get('unique_ids')} IDs",
                 "demo_id": f"wa-{key}-lagper",
             })
 
@@ -2871,9 +2871,9 @@ def build_unified_summary() -> dict[str, Any]:
         lag_m, car_m = by_m.get("LAGPeR", {}), by_m.get("CARGO", {})
         rows.append({
             "benchmark": "MARS Cross-Camera Tracklets",
-            "protocol": f"{mars_report.get('identities', 60)} IDs · Cam 1 → Cam 2",
-            "lagper": f"{lag_m.get('rank1', 0):.1f}% R1 · {lag_m.get('mAP', 0):.1f}% mAP",
-            "cargo": f"{car_m.get('rank1', 0):.1f}% R1 · {car_m.get('mAP', 0):.1f}% mAP",
+            "protocol": f"{mars_report.get('identities', 60)} IDs, Cam 1 -> Cam 2",
+            "lagper": f"{lag_m.get('rank1', 0):.1f}% R1, {lag_m.get('mAP', 0):.1f}% mAP",
+            "cargo": f"{car_m.get('rank1', 0):.1f}% R1, {car_m.get('mAP', 0):.1f}% mAP",
             "baseline": "Zero-shot transfer",
             "demo_id": "mars-lagper",
         })

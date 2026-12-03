@@ -37,7 +37,7 @@
   }
 
   function formatDuration(sec) {
-    if (sec == null || Number.isNaN(sec)) return '—';
+    if (sec == null || Number.isNaN(sec)) return '-';
     if (sec < 60) return `${sec.toFixed(1)}s`;
     const m = Math.floor(sec / 60);
     const s = Math.round(sec % 60);
@@ -58,9 +58,9 @@
     try {
       resp = await fetch(url, options);
     } catch (networkErr) {
-      throw new ApiError('Cannot reach the local SeCap server.', {
+      throw new ApiError('Cannot reach local server.', {
         code: 'NETWORK_ERROR',
-        hint: 'Ensure `demo/app.py` is running and accessible at this host/port.',
+        hint: 'Ensure demo/app.py is running at this host and port.',
       });
     }
 
@@ -96,9 +96,8 @@
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
-      el.style.transform = 'translateY(6px)';
-      el.style.transition = 'opacity 0.2s, transform 0.2s';
-      setTimeout(() => el.remove(), 220);
+      el.style.transition = 'opacity 0.15s';
+      setTimeout(() => el.remove(), 180);
     }, ttl);
   }
 
@@ -112,13 +111,13 @@
     const code = err.code || (tone === 'warn' ? 'WARNING' : 'ERROR');
     const message = err.message || String(err);
     const hint = err.hint || '';
-    el.className = `alert-box ${tone === 'warn' ? 'warn' : ''}`;
+    el.className = `alert ${tone === 'warn' ? 'warn' : ''}`;
     el.innerHTML = `
       <div class="alert-head">
         <span class="pill ${tone === 'warn' ? 'warn' : 'error'}">${esc(code)}</span>
         <span>${esc(message)}</span>
       </div>
-      ${hint ? `<div class="alert-hint">Hint: ${esc(hint)}</div>` : ''}
+      ${hint ? `<div class="alert-hint">${esc(hint)}</div>` : ''}
     `;
   }
 
@@ -221,16 +220,16 @@
       const models = h.models || {};
       const entries = Object.entries(models);
       const availCount = entries.filter(([, m]) => m.available).length;
-      const loadedCount = entries.filter(([, m]) => m.loaded).length;
       const runtime = h.runtime || {};
 
-      $('#stat-models').textContent = `${availCount}/${entries.length}`;
+      const statModels = $('#stat-models');
+      if (statModels) statModels.textContent = `${availCount}/${entries.length}`;
       $('#health-summary').textContent = runtime.cuda_available
-        ? `CUDA · ${runtime.gpu_name || 'GPU'}`
-        : 'CPU inference mode';
+        ? `CUDA (${runtime.gpu_name || 'GPU'})`
+        : 'CPU';
 
       const pulse = $('#runtime-pulse');
-      pulse.className = `pulse ${availCount === 0 ? 'error' : availCount < entries.length ? 'warn' : ''}`;
+      if (pulse) pulse.className = `dot ${availCount === 0 ? 'error' : availCount < entries.length ? 'warn' : ''}`;
 
       const pillsHtml = entries
         .map(([k, m]) => {
@@ -239,21 +238,26 @@
           return `<span class="pill ${cls}">${esc(k.toUpperCase())} ${label}</span>`;
         })
         .concat([
-          `<span class="pill ${runtime.ffmpeg ? 'ok' : 'warn'}">FFmpeg ${runtime.ffmpeg ? 'OK' : 'off'}</span>`,
+          `<span class="pill ${runtime.ffmpeg ? 'ok' : 'warn'}">FFmpeg ${runtime.ffmpeg ? 'ok' : 'off'}</span>`,
         ])
         .join('');
       $('#runtime-pills').innerHTML = pillsHtml;
 
       const missing = entries.filter(([, m]) => !m.available).map(([k]) => k.toUpperCase());
       if (missing.length) {
-        $('#hero-device-note').innerHTML = `Missing checkpoint(s): <strong>${esc(missing.join(', '))}</strong>. Run <code>uv run python demo/setup_artifacts.py</code> to extract them.`;
+        showAlert($('#global-alert'), {
+          code: 'CHECKPOINTS',
+          message: `Missing checkpoint(s): ${missing.join(', ')}`,
+          hint: 'Run: uv run python demo/setup_artifacts.py',
+        }, 'warn');
       } else {
-        $('#hero-device-note').textContent = `${availCount} checkpoints verified (${loadedCount} loaded in memory) · Max upload ${runtime.max_upload_mb || 512} MB.`;
+        showAlert($('#global-alert'), null);
       }
     } catch (err) {
       state.healthOk = false;
-      $('#runtime-pulse').className = 'pulse error';
-      $('#health-summary').textContent = 'Server offline';
+      const pulse = $('#runtime-pulse');
+      if (pulse) pulse.className = 'dot error';
+      $('#health-summary').textContent = 'Offline';
       showAlert($('#global-alert'), err, 'error');
     }
   }
@@ -301,18 +305,18 @@
 
     const btn = $('#search-submit');
     btn.disabled = true;
-    $('#search-status').textContent = 'Submitting retrieval task…';
+    $('#search-status').textContent = 'Submitting search...';
     try {
       const res = await apiFetch('/api/search', { method: 'POST', body: fd });
       state.selectedSearchId = res.id;
       state.renderedSearchKey = null;
-      $('#search-status').textContent = `Queued retrieval task (${res.id})…`;
-      showToast('Retrieval task queued', `${model.toUpperCase()} · ${res.id}`, 'info');
+      $('#search-status').textContent = `Queued search (${res.id})...`;
+      showToast('Search queued', `${model.toUpperCase()} (${res.id})`, 'info');
       await pollTasks();
     } catch (err) {
       showAlert($('#search-error'), err);
-      $('#search-status').textContent = 'Retrieval submission failed.';
-      showToast('Retrieval failed', err.message, 'error');
+      $('#search-status').textContent = 'Search submission failed.';
+      showToast('Search failed', err.message, 'error');
     } finally {
       btn.disabled = false;
     }
@@ -320,7 +324,7 @@
 
   function renderMatchGrid(matches) {
     if (!matches || !matches.length) {
-      return '<p class="annotation">No gallery matches returned.</p>';
+      return '<p class="note">No gallery matches returned.</p>';
     }
     return `
       <div class="match-grid">
@@ -328,7 +332,7 @@
           .map((m) => {
             const pct = Math.max(0, Math.min(100, Math.round((m.score || 0) * 100)));
             const thumb = m.thumb
-              ? `<img src="${esc(m.thumb)}" alt="${esc(m.name)}" loading="lazy" data-lightbox-src="${esc(m.thumb)}" data-lightbox-cap="#${m.rank} · ${esc(m.name)} (${m.score.toFixed(4)})">`
+              ? `<img src="${esc(m.thumb)}" alt="${esc(m.name)}" loading="lazy" data-lightbox-src="${esc(m.thumb)}" data-lightbox-cap="#${m.rank} ${esc(m.name)} (${m.score.toFixed(4)})">`
               : `<div class="no-thumb">No preview</div>`;
             return `
               <div class="match-card" title="${esc(m.path)}">
@@ -363,13 +367,13 @@
     }
 
     if (task.status === 'failed') {
-      statusEl.textContent = `Retrieval task ${task.id} failed.`;
+      statusEl.textContent = `Search task ${task.id} failed.`;
       showAlert(errorEl, task.error || { code: 'FAILED', message: task.progress });
       return;
     }
 
     if (task.status === 'stopped') {
-      statusEl.textContent = `Retrieval task ${task.id} was stopped.`;
+      statusEl.textContent = `Search task ${task.id} stopped.`;
       showAlert(errorEl, null);
       return;
     }
@@ -386,12 +390,12 @@
       ? `<span class="pill warn">${task.warnings.length} warning(s)</span>`
       : '';
     const reportLink = task.has_report
-      ? `<a class="btn secondary btn-sm" href="/api/tasks/${esc(task.id)}/report">Download JSON report</a>`
+      ? `<a class="btn btn-secondary btn-sm" href="/api/tasks/${esc(task.id)}/report">JSON</a>`
       : '';
 
     statusEl.innerHTML = `
       <span class="pill ok">Complete</span>
-      <span>${res.query_images} query image(s) ranked against ${res.gallery_images} gallery images in ${formatDuration(task.elapsed_s)}.</span>
+      <span>${res.query_images} query image(s) against ${res.gallery_images} gallery images in ${formatDuration(task.elapsed_s)}.</span>
       ${warnHtml}
       ${reportLink}
     `;
@@ -413,7 +417,7 @@
                 <div class="compare-col">
                   <div class="compare-col-head">
                     <span>SeCap-${esc(mName.toUpperCase())}</span>
-                    <span>Top-1: ${top1 != null ? top1.toFixed(4) : '—'}</span>
+                    <span>Top-1: ${top1 != null ? top1.toFixed(4) : '-'}</span>
                   </div>
                   ${renderMatchGrid(mRow?.matches || [])}
                 </div>
@@ -426,7 +430,7 @@
                 ${qThumb}
                 <div class="query-meta">
                   <h3>Query ${idx + 1}: ${esc(row.query)}</h3>
-                  <p>Side-by-side ranking across ${models.map((m) => m.toUpperCase()).join(' vs ')}</p>
+                  <p>${models.map((m) => m.toUpperCase()).join(' vs ')}</p>
                 </div>
               </div>
               <div class="compare-columns">${cols}</div>
@@ -448,7 +452,7 @@
                 ${qThumb}
                 <div class="query-meta">
                   <h3>Query ${idx + 1}: ${esc(row.query)}</h3>
-                  <p>Model: SeCap-${esc(task.model.toUpperCase())} · Top-1 similarity: ${top1 != null ? top1.toFixed(4) : '—'}</p>
+                  <p>Model: SeCap-${esc(task.model.toUpperCase())}, Top-1: ${top1 != null ? top1.toFixed(4) : '-'}</p>
                 </div>
               </div>
               ${renderMatchGrid(row.matches || [])}
@@ -496,7 +500,7 @@
 
     const btn = $('#video-submit');
     btn.disabled = true;
-    $('#video-status').textContent = 'Uploading & queuing video task(s)…';
+    $('#video-status').textContent = 'Uploading video...';
     try {
       const res = await apiFetch('/api/video', { method: 'POST', body: fd });
       const ids = res.ids || [];
@@ -504,8 +508,8 @@
         state.selectedVideoId = ids[0];
         state.renderedVideoKey = null;
       }
-      $('#video-status').textContent = `Queued ${ids.length} video task(s). Track live progress in the Multi-Task Queue below.`;
-      showToast(`Queued ${ids.length} video task(s)`, `${$('#video-model').value.toUpperCase()} · ${state.videoMode}`, 'info');
+      $('#video-status').textContent = `Queued ${ids.length} video task(s).`;
+      showToast(`Queued ${ids.length} video task(s)`, `${$('#video-model').value.toUpperCase()} (${state.videoMode})`, 'info');
       await pollTasks();
     } catch (err) {
       showAlert($('#video-error'), err);
@@ -523,7 +527,7 @@
     if (!task) return;
 
     if (ACTIVE_STATES.has(task.status)) {
-      const eta = task.metrics?.eta_s ? ` · ETA ${formatDuration(task.metrics.eta_s)}` : '';
+      const eta = task.metrics?.eta_s ? `, ETA ${formatDuration(task.metrics.eta_s)}` : '';
       statusEl.innerHTML = `<span class="pill ${esc(task.status)}">${esc(task.stage || task.status)}</span> <span>${esc(task.progress)} (${task.progress_pct}%)${eta}</span>`;
       showAlert(errorEl, null);
       return;
@@ -536,7 +540,7 @@
     }
 
     if (task.status === 'stopped') {
-      statusEl.textContent = `${task.title} was stopped.`;
+      statusEl.textContent = `${task.title} stopped.`;
       showAlert(errorEl, null);
       return;
     }
@@ -549,7 +553,7 @@
     const r = task.result;
     if (!r || !task.has_video) return;
 
-    statusEl.innerHTML = `<span class="pill ok">Complete</span> <span>${esc(task.title)} ready for inline playback.</span>`;
+    statusEl.innerHTML = `<span class="pill ok">Complete</span> <span>${esc(task.title)} ready.</span>`;
     theater.classList.remove('hidden');
 
     const topChips = (r.top_identities || [])
@@ -558,24 +562,24 @@
       .join('');
 
     const warnBanner = (task.warnings || []).length
-      ? `<div class="alert-box warn"><div class="alert-head"><span>Warnings</span></div><div class="alert-hint">${esc(task.warnings.join(' · '))}</div></div>`
+      ? `<div class="alert warn"><div class="alert-head"><span>Warnings</span></div><div class="alert-hint">${esc(task.warnings.join('; '))}</div></div>`
       : '';
 
     theater.innerHTML = `
       <div class="theater-head">
         <h3>${esc(task.title)}</h3>
         <div class="task-actions">
-          <a class="btn btn-sm" href="${esc(r.download_url)}">Download MP4</a>
-          <a class="btn secondary btn-sm" href="${esc(r.report_url)}">JSON report</a>
+          <a class="btn btn-secondary btn-sm" href="${esc(r.download_url)}">MP4</a>
+          <a class="btn btn-secondary btn-sm" href="${esc(r.report_url)}">JSON</a>
         </div>
       </div>
       <video controls playsinline preload="metadata" ${r.keyframe_url ? `poster="${esc(r.keyframe_url)}"` : ''} src="${esc(r.video_url)}"></video>
-      <div class="kpi-strip">
+      <div class="kpi-grid">
         <div class="kpi-tile"><span>Frames</span><strong>${r.frames_processed}</strong></div>
         <div class="kpi-tile"><span>Proc FPS</span><strong>${r.processing_fps}</strong></div>
         <div class="kpi-tile"><span>Unique IDs</span><strong>${r.unique_identities}</strong></div>
-        <div class="kpi-tile"><span>Peak People</span><strong>${r.peak_people}</strong></div>
-        <div class="kpi-tile"><span>Mean Sim</span><strong>${r.mean_similarity != null ? r.mean_similarity.toFixed(3) : '—'}</strong></div>
+        <div class="kpi-tile"><span>Peak people</span><strong>${r.peak_people}</strong></div>
+        <div class="kpi-tile"><span>Mean sim</span><strong>${r.mean_similarity != null ? r.mean_similarity.toFixed(3) : '-'}</strong></div>
         <div class="kpi-tile"><span>Codec</span><strong>${esc(String(r.codec || '').toUpperCase())}</strong></div>
       </div>
       ${topChips ? `<div class="runtime-pills">${topChips}</div>` : ''}
@@ -592,12 +596,12 @@
     const textarea = $('#live-sources');
     const btn = $('#scan-cameras');
     btn.disabled = true;
-    box.innerHTML = '<span>Scanning local video devices…</span>';
+    box.innerHTML = '<span class="muted">Scanning devices...</span>';
     try {
       const data = await apiFetch('/api/cameras');
       const cams = data.cameras || [];
       if (!cams.length) {
-        box.innerHTML = '<span>No attached webcams detected. You can paste RTSP URLs or a local MP4 path below.</span>';
+        box.innerHTML = '<span class="muted">No webcams found. Paste RTSP URLs or a local video path below.</span>';
       } else {
         box.innerHTML = '';
         for (const cam of cams) {
@@ -616,7 +620,7 @@
         }
       }
     } catch (err) {
-      box.innerHTML = `<span>Camera scan error: ${esc(err.message)}</span>`;
+      box.innerHTML = `<span class="muted">Camera scan error: ${esc(err.message)}</span>`;
       showToast('Camera scan failed', err.message, 'error');
     } finally {
       btn.disabled = false;
@@ -642,16 +646,16 @@
 
     const btn = $('#live-submit');
     btn.disabled = true;
-    $('#live-status').textContent = 'Opening live camera stream(s)…';
+    $('#live-status').textContent = 'Opening stream...';
     try {
       const res = await apiFetch('/api/live', { method: 'POST', body: fd });
       const ids = res.ids || [];
-      $('#live-status').textContent = `Launched ${ids.length} live stream(s).`;
-      showToast(`Started ${ids.length} live stream(s)`, `${$('#live-model').value.toUpperCase()}`, 'ok');
+      $('#live-status').textContent = `Started ${ids.length} stream(s).`;
+      showToast(`Started ${ids.length} stream(s)`, `${$('#live-model').value.toUpperCase()}`, 'ok');
       await pollTasks();
     } catch (err) {
       showAlert($('#live-error'), err);
-      $('#live-status').textContent = 'Could not open live stream(s).';
+      $('#live-status').textContent = 'Could not open stream.';
       showToast('Live stream error', err.message, 'error');
     } finally {
       btn.disabled = false;
@@ -663,7 +667,6 @@
     const liveTasks = tasks.filter((t) => t.kind === 'live');
     const activeIds = new Set(liveTasks.map((t) => t.id));
 
-    // Remove deleted live cards
     for (const [tid, entry] of state.liveCards.entries()) {
       if (!activeIds.has(tid)) {
         entry.el.remove();
@@ -671,7 +674,6 @@
       }
     }
 
-    // Create or update live cards without tearing down MJPEG <img> elements
     for (const task of liveTasks) {
       let entry = state.liveCards.get(task.id);
       if (!entry) {
@@ -693,13 +695,13 @@
           <div class="stream-meta">
             <span data-role="meta">${esc(task.progress)}</span>
             <div class="stream-actions">
-              <a class="btn secondary btn-sm" href="/api/live/${esc(task.id)}/snapshot?download=1" title="Download current JPEG snapshot">Snapshot</a>
-              ${task.mode === 'tracking' ? `<button type="button" class="secondary btn-sm" data-action="reset-ids">Reset IDs</button>` : ''}
-              <button type="button" class="danger-btn btn-sm" data-action="stop">Stop</button>
-              <button type="button" class="secondary btn-sm" data-action="remove" title="Dismiss card">✕</button>
+              <a class="btn btn-secondary btn-sm" href="/api/live/${esc(task.id)}/snapshot?download=1">Snapshot</a>
+              ${task.mode === 'tracking' ? `<button type="button" class="btn-secondary btn-sm" data-action="reset-ids">Reset IDs</button>` : ''}
+              <button type="button" class="btn-danger btn-sm" data-action="stop">Stop</button>
+              <button type="button" class="btn-secondary btn-sm" data-action="remove" title="Dismiss">x</button>
             </div>
           </div>
-          <div class="alert-box hidden" data-role="err"></div>
+          <div class="alert hidden" data-role="err"></div>
         `;
 
         card.addEventListener('click', async (ev) => {
@@ -729,7 +731,7 @@
       const m = task.metrics || {};
       const parts = [task.progress];
       if (m.unique_ids != null) parts.push(`${m.unique_ids} IDs`);
-      entry.metaEl.textContent = parts.filter(Boolean).join(' · ');
+      entry.metaEl.textContent = parts.filter(Boolean).join(', ');
       entry.stopBtn.disabled = !isActive;
       if (entry.resetBtn) entry.resetBtn.disabled = !isActive;
       if (task.status === 'failed' && task.error) {
@@ -747,7 +749,7 @@
   async function stopTask(tid) {
     try {
       await apiFetch(`/api/tasks/${encodeURIComponent(tid)}/stop`, { method: 'POST' });
-      showToast('Stopping task…', tid, 'warn');
+      showToast('Stopping task...', tid, 'warn');
       await pollTasks();
     } catch (err) {
       showToast('Could not stop task', err.message, 'error');
@@ -808,7 +810,7 @@
     });
 
     if (!tasks.length) {
-      container.innerHTML = `<div class="task-empty">No tasks match the current filter (<code>${esc(state.taskFilter)}</code>).</div>`;
+      container.innerHTML = `<div class="empty">No tasks match filter (<code>${esc(state.taskFilter)}</code>).</div>`;
       return;
     }
 
@@ -816,9 +818,9 @@
       .map((t) => {
         const isActive = ACTIVE_STATES.has(t.status);
         const pct = t.kind === 'live' && isActive ? 100 : Math.max(0, Math.min(100, t.progress_pct || 0));
-        const eta = isActive && t.metrics?.eta_s ? ` · ETA ${formatDuration(t.metrics.eta_s)}` : '';
+        const eta = isActive && t.metrics?.eta_s ? `, ETA ${formatDuration(t.metrics.eta_s)}` : '';
         const errBlock = t.error
-          ? `<div class="alert-box"><div class="alert-head"><span class="pill error">${esc(t.error.code || 'ERROR')}</span><span>${esc(t.error.message)}</span></div>${t.error.hint ? `<div class="alert-hint">Hint: ${esc(t.error.hint)}</div>` : ''}</div>`
+          ? `<div class="alert"><div class="alert-head"><span class="pill error">${esc(t.error.code || 'ERROR')}</span><span>${esc(t.error.message)}</span></div>${t.error.hint ? `<div class="alert-hint">${esc(t.error.hint)}</div>` : ''}</div>`
           : '';
         const warnPills = (t.warnings || [])
           .map((w) => `<span class="pill warn">${esc(w)}</span>`)
@@ -826,19 +828,19 @@
 
         const actions = [];
         if (t.kind === 'search' && t.status === 'complete') {
-          actions.push(`<button type="button" class="btn-sm" data-act="inspect-search" data-id="${esc(t.id)}">Inspect results</button>`);
+          actions.push(`<button type="button" class="btn-sm" data-act="inspect-search" data-id="${esc(t.id)}">View</button>`);
         }
         if (t.kind === 'video' && t.status === 'complete' && t.has_video) {
-          actions.push(`<button type="button" class="btn-sm" data-act="inspect-video" data-id="${esc(t.id)}">Play inline</button>`);
-          actions.push(`<a class="btn secondary btn-sm" href="/api/download/${esc(t.id)}?download=1">MP4</a>`);
+          actions.push(`<button type="button" class="btn-sm" data-act="inspect-video" data-id="${esc(t.id)}">Play</button>`);
+          actions.push(`<a class="btn btn-secondary btn-sm" href="/api/download/${esc(t.id)}?download=1">MP4</a>`);
         }
         if (t.has_report) {
-          actions.push(`<a class="btn secondary btn-sm" href="/api/tasks/${esc(t.id)}/report">JSON</a>`);
+          actions.push(`<a class="btn btn-secondary btn-sm" href="/api/tasks/${esc(t.id)}/report">JSON</a>`);
         }
         if (isActive) {
-          actions.push(`<button type="button" class="danger-btn btn-sm" data-act="stop" data-id="${esc(t.id)}">Stop</button>`);
+          actions.push(`<button type="button" class="btn-danger btn-sm" data-act="stop" data-id="${esc(t.id)}">Stop</button>`);
         } else {
-          actions.push(`<button type="button" class="secondary btn-sm" data-act="delete" data-id="${esc(t.id)}">Remove</button>`);
+          actions.push(`<button type="button" class="btn-secondary btn-sm" data-act="delete" data-id="${esc(t.id)}">Remove</button>`);
         }
 
         return `
@@ -857,7 +859,7 @@
             </div>
             <div class="task-sub">
               <span>${esc(t.progress)}${eta}</span>
-              <span>ID ${esc(t.id)} · Elapsed ${formatDuration(t.elapsed_s)}</span>
+              <span>ID ${esc(t.id)}, ${formatDuration(t.elapsed_s)}</span>
             </div>
             ${warnPills ? `<div class="runtime-pills">${warnPills}</div>` : ''}
             ${errBlock}
@@ -880,12 +882,12 @@
       state.selectedSearchId = tid;
       state.renderedSearchKey = null;
       renderSelectedSearch(state.taskMap.get(tid));
-      $('#search').scrollIntoView({ behavior: 'smooth' });
+      $('#search').scrollIntoView({ behavior: 'auto' });
     } else if (act === 'inspect-video') {
       state.selectedVideoId = tid;
       state.renderedVideoKey = null;
       renderSelectedVideo(state.taskMap.get(tid));
-      $('#video').scrollIntoView({ behavior: 'smooth' });
+      $('#video').scrollIntoView({ behavior: 'auto' });
     }
   });
 
@@ -899,7 +901,6 @@
       const tasks = data.tasks || [];
       const counts = data.counts || {};
 
-      // Notify on newly completed / failed tasks
       for (const t of tasks) {
         const prev = state.prevStatus.get(t.id);
         if (prev && prev !== t.status) {
@@ -915,7 +916,6 @@
       state.tasks = tasks;
       state.taskMap = new Map(tasks.map((t) => [t.id, t]));
 
-      // Auto-select most recent search/video task if none selected yet
       if (!state.selectedSearchId) {
         const latestSearch = tasks.find((t) => t.kind === 'search');
         if (latestSearch) state.selectedSearchId = latestSearch.id;
@@ -925,17 +925,19 @@
         if (latestVideo) state.selectedVideoId = latestVideo.id;
       }
 
-      // Update counters
       const activeCount = counts.active || 0;
-      $('#stat-active').textContent = String(activeCount);
-      $('#stat-complete').textContent = String(counts.complete || 0);
+      const statActive = $('#stat-active');
+      if (statActive) statActive.textContent = String(activeCount);
+      const statComplete = $('#stat-complete');
+      if (statComplete) statComplete.textContent = String(counts.complete || 0);
       const badge = $('#nav-active-badge');
-      badge.textContent = String(activeCount);
-      badge.classList.toggle('empty', activeCount === 0);
-      $('#task-summary-pill').textContent = `${counts.total || 0} total · ${activeCount} active · ${counts.failed || 0} failed`;
+      if (badge) {
+        badge.textContent = String(activeCount);
+        badge.classList.toggle('empty', activeCount === 0);
+      }
+      $('#task-summary-pill').textContent = `${counts.total || 0} total, ${activeCount} active, ${counts.failed || 0} failed`;
       $('#stop-all-btn').disabled = activeCount === 0;
 
-      // Sync sub-views
       renderTaskList();
       syncLiveWall(tasks);
       if (state.selectedSearchId) renderSelectedSearch(state.taskMap.get(state.selectedSearchId));
@@ -952,8 +954,7 @@
     state.pollTimer = setTimeout(pollTasks, delayMs);
   }
 
-  // Highlight active workbench subsection on scroll (only while workbench view is active)
-  const wbNavLinks = $$('.side-nav a[data-nav-view="workbench"]');
+  const wbNavLinks = $$('.subnav a[data-nav-view="workbench"]');
   const wbSections = wbNavLinks.map((a) => $(a.getAttribute('href'))).filter(Boolean);
   if ('IntersectionObserver' in window && wbSections.length) {
     const obs = new IntersectionObserver(
@@ -963,7 +964,7 @@
         for (const entry of entries) {
           if (entry.isIntersecting) {
             const id = `#${entry.target.id}`;
-            $$('.side-nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === id));
+            wbNavLinks.forEach((a) => a.classList.toggle('active', a.getAttribute('href') === id));
           }
         }
       },

@@ -3,161 +3,90 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#07110d">
-  <title>SeCap · Re-ID Command Center</title>
+  <title>SeCap Re-ID</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <aside class="sidebar">
-    <a class="brand" href="#top">
-      <span class="brand-mark">S</span>
-      <span>SeCap<em>Lab</em></span>
-    </a>
-    <p class="side-copy">Local multi-task command center for aerial–ground person re-identification across galleries, batch videos, and live camera walls.</p>
-
-    <div class="runtime" id="runtime-card">
-      <span class="pulse" id="runtime-pulse"></span>
-      <div class="runtime-body">
-        <small>LOCAL RUNTIME</small>
-        <b id="health-summary">Connecting to server…</b>
-        <div class="runtime-pills" id="runtime-pills"></div>
+  <header class="topbar" id="top">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a class="brand" href="#showcase">SeCap Re-ID</a>
+        <nav class="tabs" id="view-tabs" role="tablist" aria-label="Views">
+          <button type="button" class="active" data-view-btn="showcase">Videos <span class="count" id="nav-demos-badge">0</span></button>
+          <button type="button" data-view-btn="benchmarks">Benchmarks</button>
+          <button type="button" data-view-btn="workbench">Workbench <span class="count empty" id="nav-active-badge">0</span></button>
+        </nav>
+      </div>
+      <div class="runtime" id="runtime-card">
+        <span class="dot" id="runtime-pulse"></span>
+        <span id="health-summary">Connecting...</span>
+        <span class="runtime-pills" id="runtime-pills"></span>
       </div>
     </div>
+  </header>
 
-    <nav class="side-nav" aria-label="Workspace sections">
-      <a href="#showcase" class="active" data-nav-view="showcase">
-        <span class="nav-left"><span class="num">01</span> Video showcase</span>
-        <span class="nav-badge" id="nav-demos-badge">—</span>
-      </a>
-      <a href="#benchmarks" data-nav-view="benchmarks">
-        <span class="nav-left"><span class="num">02</span> Benchmarks &amp; visuals</span>
-      </a>
-      <div class="nav-divider"></div>
-      <a href="#search" data-nav-view="workbench">
-        <span class="nav-left"><span class="num">W1</span> Gallery retrieval</span>
-      </a>
-      <a href="#video" data-nav-view="workbench">
-        <span class="nav-left"><span class="num">W2</span> Video analysis</span>
-      </a>
-      <a href="#live" data-nav-view="workbench">
-        <span class="nav-left"><span class="num">W3</span> Live camera wall</span>
-      </a>
-      <a href="#tasks" data-nav-view="workbench">
-        <span class="nav-left"><span class="num">W4</span> Multi-task queue</span>
-        <span class="nav-badge empty" id="nav-active-badge">0</span>
-      </a>
-    </nav>
+  <main class="container">
+    <div id="global-alert" class="alert hidden" role="alert"></div>
 
-    <div class="side-footer">
-      <b>One unified demo.</b>
-      <small>All curated GPU demos, reproduced plots, and live local Re-ID runs served from <code>demo/app.py</code>.</small>
-    </div>
-  </aside>
-
-  <main id="top">
-    <div id="global-alert" class="alert-box hidden" role="alert"></div>
-
-    <header class="hero">
-      <div>
-        <p class="eyebrow">SECAP PERSON RE-ID / UNIFIED DEMO, BENCHMARKS &amp; LIVE WORKBENCH</p>
-        <h1>One identity<br>across every view.</h1>
-        <p class="hero-copy">Play every Kaggle-annotated video with synchronized plots and checkpoint switching, review all reproduced benchmarks and training curves, or run live gallery search, video annotation, and multi-camera tracking — all in one app.</p>
-        <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Workspace views">
-          <button type="button" class="active" data-view-btn="showcase"><span class="vt-num">01</span> Video showcase</button>
-          <button type="button" data-view-btn="benchmarks"><span class="vt-num">02</span> Benchmarks &amp; visuals</button>
-          <button type="button" data-view-btn="workbench"><span class="vt-num">03</span> Live workbench</button>
-        </div>
-      </div>
-      <div class="hero-card">
-        <small>LIVE SYSTEM TELEMETRY</small>
-        <div class="hero-stats">
-          <div class="hero-stat">
-            <strong id="stat-active">0</strong>
-            <span>Active</span>
-          </div>
-          <div class="hero-stat">
-            <strong id="stat-complete">0</strong>
-            <span>Done</span>
-          </div>
-          <div class="hero-stat">
-            <strong id="stat-models">0/2</strong>
-            <span>Ready</span>
-          </div>
-        </div>
-        <p id="hero-device-note">Probing PyTorch device, FFmpeg encoder, and checkpoint availability…</p>
-      </div>
-    </header>
-
-    <!-- ================================================================
-         VIEW 01 / INTERACTIVE DEMO SHOWCASE
-         ================================================================ -->
+    <!-- ============================================================
+         VIEW 1: VIDEOS
+         ============================================================ -->
     <div class="workspace-view" data-view="showcase">
-      <section id="showcase" class="panel">
-        <div class="panel-head">
-          <div>
-            <p class="eyebrow">01 / INTERACTIVE VIDEO SHOWCASE</p>
-            <h2>Annotated videos, plots &amp; reports</h2>
-            <p>Choose any annotated run below. Video playback, key metrics, plots, and comparison tables stay synchronized; the white cursor follows playback. Use the <code>LAGPeR / CARGO</code> toggle to compare checkpoints at the exact same timestamp.</p>
-          </div>
-          <div class="head-actions">
-            <div class="segmented" id="sc-filter" role="tablist" aria-label="Filter demo category">
-              <button type="button" class="active" data-filter="all">All</button>
-              <button type="button" data-filter="gt">Ground-Truth</button>
-              <button type="button" data-filter="wild">WhatsApp</button>
-              <button type="button" data-filter="classic">Earlier</button>
-            </div>
+      <section id="showcase" class="section">
+        <div class="section-head">
+          <h1>Videos</h1>
+          <div class="segmented" id="sc-filter" role="tablist" aria-label="Filter videos">
+            <button type="button" class="active" data-filter="all">All</button>
+            <button type="button" data-filter="gt">Ground truth</button>
+            <button type="button" data-filter="wild">WhatsApp</button>
+            <button type="button" data-filter="classic">Earlier</button>
           </div>
         </div>
+
         <div class="sc-layout">
-          <div class="sc-picker" id="sc-picker"><div class="task-empty">Loading demo catalog…</div></div>
+          <div class="sc-picker" id="sc-picker"><div class="empty">Loading videos...</div></div>
           <div class="sc-stage">
             <video id="sc-video" class="sc-video" controls playsinline preload="metadata"></video>
             <div class="sc-head">
               <div>
-                <h3 id="sc-title">—</h3>
-                <p class="annotation" id="sc-sub" style="margin:4px 0 0"></p>
+                <h2 id="sc-title">-</h2>
+                <p class="muted" id="sc-sub"></p>
               </div>
-              <div class="sc-head-side">
-                <div class="segmented hidden" id="sc-model-switch" role="tablist" aria-label="Switch checkpoint"></div>
-                <span class="pill ok" id="sc-badge"></span>
-                <div class="task-actions" id="sc-links"></div>
+              <div class="sc-head-actions">
+                <div class="segmented hidden" id="sc-model-switch" role="tablist" aria-label="Checkpoint"></div>
+                <span class="tag ok" id="sc-badge"></span>
+                <div class="btn-group" id="sc-links"></div>
               </div>
             </div>
-            <div class="kpi-strip" id="sc-kpis"></div>
+            <div class="kpi-grid" id="sc-kpis"></div>
             <div class="sc-charts" id="sc-charts"></div>
             <div class="table-wrap" id="sc-table"></div>
-            <p class="annotation" id="sc-note"></p>
+            <p class="note" id="sc-note"></p>
           </div>
         </div>
       </section>
     </div>
 
-    <!-- ================================================================
-         VIEW 02 / REPRODUCED BENCHMARKS, TRAINING CURVES & ARCHITECTURE
-         ================================================================ -->
+    <!-- ============================================================
+         VIEW 2: BENCHMARKS
+         ============================================================ -->
     <div class="workspace-view hidden" data-view="benchmarks" id="benchmarks">
-      <section id="res-matrix" class="panel">
-        <div class="panel-head">
-          <div>
-            <p class="eyebrow">B1 / CROSS-BENCHMARK OVERVIEW</p>
-            <h2>All video &amp; transfer evaluations at a glance</h2>
-            <p>Live summary compiled from every Kaggle evaluation report in <code>results/video-demos/</code>. Click any row to jump straight to its annotated video and plots.</p>
-          </div>
-          <span class="pill ok">Live report telemetry</span>
+      <section id="res-matrix" class="section">
+        <div class="section-head">
+          <h1>Video and transfer evaluations</h1>
         </div>
         <div class="table-wrap" id="cross-benchmark-table">
-          <div class="task-empty">Loading cross-benchmark summary…</div>
+          <div class="empty">Loading summary...</div>
         </div>
       </section>
 
-      <section id="res-cargo" class="panel sub-panel">
-        <div class="panel-head">
+      <section id="res-cargo" class="section">
+        <div class="section-head">
           <div>
-            <p class="eyebrow">B2 / AERIAL–GROUND BENCHMARK</p>
-            <h2>CARGO reproduction</h2>
-            <p>Best checkpoint at <strong>epoch 60</strong> (budget-stopped at 60/90 epochs) · best combined metric: <strong>57.90</strong>.</p>
+            <h2>CARGO</h2>
+            <p class="muted">Epoch 60 of 90 (combined metric 57.90)</p>
           </div>
-          <span class="pill ok">epoch 60 · model_best.pth</span>
+          <span class="tag">model_best.pth</span>
         </div>
         <div class="bench-split">
           <div class="table-wrap">
@@ -174,26 +103,25 @@
               </thead>
               <tbody>
                 <tr class="emphasis"><td>Overall CARGO</td><td>61.54</td><td>75.00</td><td>81.09</td><td>54.26</td><td>40.17</td></tr>
-                <tr><td>Aerial → Ground</td><td>58.51</td><td>78.72</td><td>85.11</td><td>56.73</td><td>46.32</td></tr>
-                <tr><td>Ground → Aerial <small>(supp.)</small></td><td>65.15</td><td>80.30</td><td>84.85</td><td>52.22</td><td>32.20</td></tr>
-                <tr><td>Aerial → Aerial</td><td>77.50</td><td>82.50</td><td>87.50</td><td>66.44</td><td>51.70</td></tr>
-                <tr><td>Ground → Ground</td><td>79.46</td><td>86.61</td><td>91.07</td><td>68.98</td><td>55.14</td></tr>
+                <tr><td>Aerial -&gt; Ground</td><td>58.51</td><td>78.72</td><td>85.11</td><td>56.73</td><td>46.32</td></tr>
+                <tr><td>Ground -&gt; Aerial (supp.)</td><td>65.15</td><td>80.30</td><td>84.85</td><td>52.22</td><td>32.20</td></tr>
+                <tr><td>Aerial -&gt; Aerial</td><td>77.50</td><td>82.50</td><td>87.50</td><td>66.44</td><td>51.70</td></tr>
+                <tr><td>Ground -&gt; Ground</td><td>79.46</td><td>86.61</td><td>91.07</td><td>68.98</td><td>55.14</td></tr>
               </tbody>
             </table>
           </div>
           <div class="figure-slot" id="fig-cargo-training"></div>
         </div>
-        <p class="annotation">1,660 unreadable training files were deterministically excluded during preprocessing; query and gallery splits remained completely untouched.</p>
+        <p class="note">1,660 unreadable training files excluded before training; query and gallery splits untouched.</p>
       </section>
 
-      <section id="res-lagper" class="panel sub-panel">
-        <div class="panel-head">
+      <section id="res-lagper" class="section">
+        <div class="section-head">
           <div>
-            <p class="eyebrow">B3 / AERIAL–GROUND BENCHMARK</p>
-            <h2>LAGPeR reproduction</h2>
-            <p>Best checkpoint at <strong>epoch 80</strong> (budget-stopped at 90/120 epochs) · best combined metric: <strong>35.40</strong>.</p>
+            <h2>LAGPeR</h2>
+            <p class="muted">Epoch 80 of 120 (combined metric 35.40)</p>
           </div>
-          <span class="pill acid">epoch 80 · model_best.pth</span>
+          <span class="tag">model_best.pth</span>
         </div>
         <div class="bench-split">
           <div class="table-wrap">
@@ -209,31 +137,30 @@
                 </tr>
               </thead>
               <tbody>
-                <tr class="emphasis"><td>Aerial → Ground</td><td>40.97</td><td>55.71</td><td>63.07</td><td>29.83</td><td>11.70</td></tr>
-                <tr><td>Ground → Aerial</td><td>34.21</td><td>48.03</td><td>55.42</td><td>32.86</td><td>23.71</td></tr>
-                <tr><td>Ground → Aerial + Ground</td><td>21.27</td><td>32.37</td><td>39.86</td><td>17.21</td><td>6.93</td></tr>
+                <tr class="emphasis"><td>Aerial -&gt; Ground</td><td>40.97</td><td>55.71</td><td>63.07</td><td>29.83</td><td>11.70</td></tr>
+                <tr><td>Ground -&gt; Aerial</td><td>34.21</td><td>48.03</td><td>55.42</td><td>32.86</td><td>23.71</td></tr>
+                <tr><td>Ground -&gt; Aerial + Ground</td><td>21.27</td><td>32.37</td><td>39.86</td><td>17.21</td><td>6.93</td></tr>
               </tbody>
             </table>
           </div>
           <div class="figure-slot" id="fig-lagper-training"></div>
         </div>
-        <p class="annotation">CARGO and LAGPeR are distinct datasets and protocols, so their native-benchmark scores should not be treated as a single cross-dataset leaderboard. In unseen outdoor CCTV / MARS transfer, LAGPeR generalizes notably stronger.</p>
+        <p class="note">CARGO and LAGPeR use different splits and protocols. On unseen CCTV and MARS transfer, LAGPeR generalizes stronger.</p>
       </section>
 
-      <section id="res-towncentre" class="panel sub-panel">
-        <div class="panel-head">
+      <section id="res-towncentre" class="section">
+        <div class="section-head">
           <div>
-            <p class="eyebrow">B4 / ZERO-SHOT DISTANT CCTV EVALUATION (KAGGLE)</p>
-            <h2>Oxford Town Centre elevated CCTV</h2>
-            <p>End-to-end YOLO11m + ByteTrack + SeCap gallery re-association and offline constrained pseudo-label clustering on 1080p @ 25 FPS outdoor CCTV with full ground-truth IDs.</p>
+            <h2>Oxford Town Centre CCTV</h2>
+            <p class="muted">Zero-shot distant pedestrian evaluation (1080p @ 25 fps, 144 GT IDs)</p>
           </div>
-          <button type="button" class="btn btn-sm" data-jump-demo="gt-towncentre-lagper">Watch TrackBank CCTV ↗</button>
+          <button type="button" class="btn-secondary btn-sm" data-jump-demo="gt-towncentre-lagper">Watch video</button>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Evaluation track</th>
+                <th>Track</th>
                 <th>Rank-1 / IDF1</th>
                 <th>Rank-5 / ARI</th>
                 <th>mAP / NMI</th>
@@ -241,10 +168,10 @@
               </tr>
             </thead>
             <tbody>
-              <tr class="emphasis"><td>GT Cross-Time Retrieval · SeCap-LAGPeR</td><td>80.56% R1</td><td>97.22% R5</td><td>88.06% mAP</td><td>144 IDs (distant &lt;155px: 87.72% R1)</td></tr>
-              <tr><td>GT Cross-Time Retrieval · SeCap-CARGO</td><td>45.14% R1</td><td>68.75% R5</td><td>55.81% mAP</td><td>Same 144-ID protocol, median gap 173f</td></tr>
-              <tr><td>Online 750f Tracking · Raw ByteTrack</td><td>58.13% IDF1</td><td>95.31% ARI</td><td>—</td><td>1.595 tracks/GT baseline</td></tr>
-              <tr class="emphasis"><td>Online 750f + SeCap-LAGPeR Re-ID (τ=0.70)</td><td>59.81% IDF1</td><td>96.77% ARI</td><td>80.0% merge prec.</td><td>1.500 tracks/GT (100% prec. at τ=0.75)</td></tr>
+              <tr class="emphasis"><td>GT Cross-Time Retrieval (LAGPeR)</td><td>80.56% R1</td><td>97.22% R5</td><td>88.06% mAP</td><td>144 IDs (distant &lt;155px: 87.72% R1)</td></tr>
+              <tr><td>GT Cross-Time Retrieval (CARGO)</td><td>45.14% R1</td><td>68.75% R5</td><td>55.81% mAP</td><td>Same 144-ID protocol, median gap 173f</td></tr>
+              <tr><td>Online 750f Tracking (Raw ByteTrack)</td><td>58.13% IDF1</td><td>95.31% ARI</td><td>-</td><td>1.595 tracks/GT</td></tr>
+              <tr class="emphasis"><td>Online 750f + LAGPeR Re-ID (tau=0.70)</td><td>59.81% IDF1</td><td>96.77% ARI</td><td>80.0% merge prec.</td><td>1.500 tracks/GT (100% prec. at tau=0.75)</td></tr>
               <tr><td>Offline Pseudo-Label Clustering (zero GT)</td><td>58.17% IDF1</td><td>94.56% ARI</td><td>97.47% NMI</td><td>96.48% cluster purity</td></tr>
             </tbody>
           </table>
@@ -253,291 +180,270 @@
       </section>
     </div>
 
-    <!-- ================================================================
-         VIEW 03 / LIVE LOCAL WORKBENCH
-         ================================================================ -->
+    <!-- ============================================================
+         VIEW 3: WORKBENCH
+         ============================================================ -->
     <div class="workspace-view hidden" data-view="workbench" id="workbench">
-
-    <!-- ================================================================
-         01 / GALLERY RETRIEVAL
-         ================================================================ -->
-    <section id="search" class="panel">
-      <div class="panel-head">
-        <div>
-          <p class="eyebrow">W1 / IMAGE RETRIEVAL</p>
-          <h2>Search &amp; compare a gallery</h2>
-          <p>Rank nearest identities for one or more queries, with thumbnail previews and optional CARGO vs LAGPeR side-by-side comparison.</p>
-        </div>
-        <div class="head-actions">
-          <div class="segmented" data-toggle-group="search-input" role="tablist" aria-label="Search input mode">
-            <button type="button" class="active" data-value="upload">Upload files</button>
-            <button type="button" data-value="path">Local server path</button>
-          </div>
-          <label class="model-select">
-            <span>MODEL</span>
-            <select id="search-model" name="model">
-              <option value="cargo">CARGO checkpoint</option>
-              <option value="lagper">LAGPeR checkpoint</option>
-              <option value="both">Compare CARGO vs LAGPeR</option>
-            </select>
-          </label>
-        </div>
+      <div class="subnav">
+        <a href="#search" data-nav-view="workbench">Gallery search</a>
+        <a href="#video" data-nav-view="workbench">Video analysis</a>
+        <a href="#live" data-nav-view="workbench">Live cameras</a>
+        <a href="#tasks" data-nav-view="workbench">Tasks (<span id="stat-active">0</span> active, <span id="stat-complete">0</span> done)</a>
       </div>
 
-      <form id="search-form" class="form-stack" novalidate>
-        <div class="form-row search-main" id="search-upload-row">
-          <label class="field">
-            <span class="field-label">QUERY IMAGES</span>
-            <input type="file" name="query_files" id="search-query-files" accept="image/*" multiple>
-          </label>
-          <label class="field">
-            <span class="field-label">GALLERY IMAGES OR FOLDER</span>
-            <div class="file-row">
-              <input type="file" name="gallery_files" id="search-gallery-files" accept="image/*" multiple>
-              <button class="secondary" id="gallery-folder-btn" type="button" title="Select an entire folder of gallery images">Folder</button>
-              <input type="file" id="gallery-folder-input" webkitdirectory multiple hidden>
+      <!-- Gallery search -->
+      <section id="search" class="section">
+        <div class="section-head">
+          <h2>Gallery search</h2>
+          <div class="head-controls">
+            <div class="segmented" data-toggle-group="search-input" role="tablist" aria-label="Search input mode">
+              <button type="button" class="active" data-value="upload">Upload</button>
+              <button type="button" data-value="path">Local path</button>
             </div>
-          </label>
-          <label class="field">
-            <span class="field-label">TOP-K</span>
-            <input name="top_k" type="number" value="10" min="1" max="50">
-          </label>
-          <label class="field">
-            <span class="field-label">MAX GALLERY</span>
-            <input name="max_gallery" type="number" value="2000" min="1" max="50000">
-          </label>
-          <button type="submit" id="search-submit"><span>Queue search</span> <b>↗</b></button>
-        </div>
-
-        <div class="form-row search-main hidden" id="search-path-row">
-          <label class="field">
-            <span class="field-label">LOCAL QUERY FILE OR FOLDER</span>
-            <input type="text" name="query_path" id="search-query-path" placeholder="/path/to/query_images">
-          </label>
-          <label class="field">
-            <span class="field-label">LOCAL GALLERY FOLDER</span>
-            <input type="text" name="gallery_path" id="search-gallery-path" placeholder="/path/to/gallery_folder">
-          </label>
-          <label class="field">
-            <span class="field-label">TOP-K</span>
-            <input name="top_k_path" type="number" value="10" min="1" max="50">
-          </label>
-          <label class="field">
-            <span class="field-label">MAX GALLERY</span>
-            <input name="max_gallery_path" type="number" value="2000" min="1" max="50000">
-          </label>
-          <button type="submit"><span>Queue search</span> <b>↗</b></button>
-        </div>
-      </form>
-
-      <div class="status-bar" id="search-status">Choose query and gallery images (or switch to local server paths) to launch a background retrieval task.</div>
-      <div id="search-error" class="alert-box hidden" role="alert"></div>
-      <div id="search-results" class="retrieval-results"></div>
-    </section>
-
-    <!-- ================================================================
-         02 / VIDEO ANALYSIS & 03 / LIVE CAMERA WALL
-         ================================================================ -->
-    <div class="two-up">
-      <section id="video" class="panel">
-        <div class="panel-head">
-          <div>
-            <p class="eyebrow">W2 / BATCH VIDEO RE-ID</p>
-            <h2>Analyze recorded footage</h2>
-            <p>Queue one or multiple videos concurrently in self-contained tracking mode or gallery-guided identification mode.</p>
-          </div>
-          <label class="model-select">
-            <span>MODEL</span>
-            <select id="video-model" name="model">
-              <option value="cargo">CARGO</option>
-              <option value="lagper">LAGPeR</option>
-            </select>
-          </label>
-        </div>
-
-        <form id="video-form" class="form-stack" novalidate>
-          <div class="head-actions">
-            <div class="segmented" data-toggle-group="video-mode" role="tablist" aria-label="Video Re-ID mode">
-              <button type="button" class="active" data-value="tracking">Self-contained tracking</button>
-              <button type="button" data-value="gallery">Gallery-guided Re-ID</button>
-            </div>
-          </div>
-
-          <div class="form-row video-main">
-            <label class="field">
-              <span class="field-label">UPLOAD VIDEO FILE(S)</span>
-              <input type="file" name="video_file" id="video-file-input" accept="video/*" multiple>
-            </label>
-            <button type="submit" id="video-submit"><span>Queue video(s)</span> <b>↗</b></button>
-          </div>
-
-          <label class="field">
-            <span class="field-label">OR LOCAL SERVER VIDEO PATHS (ONE PER LINE)</span>
-            <textarea name="video_paths" id="video-paths-input" rows="2" style="min-height:62px" placeholder="/path/to/cctv_clip.mp4"></textarea>
-          </label>
-
-          <div id="video-gallery-fields" class="form-row cols-2 hidden">
-            <label class="field">
-              <span class="field-label">TARGET GALLERY IMAGES</span>
-              <input type="file" name="gallery_files" id="video-gallery-files" accept="image/*" multiple>
-            </label>
-            <label class="field">
-              <span class="field-label">OR LOCAL GALLERY PATH</span>
-              <input type="text" name="gallery_path" id="video-gallery-path" placeholder="/path/to/gallery">
-            </label>
-          </div>
-
-          <details class="advanced-box">
-            <summary>Advanced detection &amp; Re-ID parameters <span>▾</span></summary>
-            <div class="form-row cols-3">
-              <label class="field">
-                <span class="field-label">SIM THRESHOLD</span>
-                <input name="sim_threshold" type="number" step="0.02" min="0.05" max="0.99" value="0.38">
-              </label>
-              <label class="field">
-                <span class="field-label">YOLO CONF</span>
-                <input name="det_conf" type="number" step="0.05" min="0.05" max="0.95" value="0.25">
-              </label>
-              <label class="field">
-                <span class="field-label">FRAME STRIDE</span>
-                <input name="frame_stride" type="number" min="1" max="30" value="1">
-              </label>
-              <label class="field">
-                <span class="field-label">MAX FRAMES (0=ALL)</span>
-                <input name="max_frames" type="number" min="0" max="200000" value="0">
-              </label>
-              <label class="field">
-                <span class="field-label">MIN BOX PX</span>
-                <input name="min_box_px" type="number" min="8" max="512" value="24">
-              </label>
-            </div>
-          </details>
-        </form>
-
-        <div class="status-bar" id="video-status">Upload one or more videos or paste local paths. Completed outputs play inline below with H.264 Range seeking.</div>
-        <div id="video-error" class="alert-box hidden" role="alert"></div>
-        <div id="video-theater" class="video-theater hidden"></div>
-      </section>
-
-      <section id="live" class="panel">
-        <div class="panel-head">
-          <div>
-            <p class="eyebrow">W3 / LIVE MULTI-CAMERA WALL</p>
-            <h2>Live camera streams</h2>
-            <p>Run multiple webcams, RTSP feeds, or looping test clips simultaneously—optionally sharing one cross-camera Person ID bank.</p>
-          </div>
-          <div class="head-actions">
-            <button class="secondary btn-sm" id="scan-cameras" type="button">Scan webcams</button>
-            <label class="model-select">
-              <span>MODEL</span>
-              <select id="live-model" name="model">
+            <label class="inline-select">
+              <span>Model</span>
+              <select id="search-model" name="model">
                 <option value="cargo">CARGO</option>
                 <option value="lagper">LAGPeR</option>
+                <option value="both">Compare both</option>
               </select>
             </label>
           </div>
         </div>
 
-        <div id="camera-list" class="camera-list">
-          <span>Attached webcams have not been scanned yet.</span>
-        </div>
-
-        <form id="live-form" class="form-stack" novalidate>
-          <div class="head-actions">
-            <div class="segmented" data-toggle-group="live-mode" role="tablist" aria-label="Live Re-ID mode">
-              <button type="button" class="active" data-value="tracking">Local / Cross-cam IDs</button>
-              <button type="button" data-value="gallery">Gallery-guided Re-ID</button>
-            </div>
-          </div>
-
-          <label class="field">
-            <span class="field-label">CAMERA SOURCES (ONE PER LINE: WEBCAM INDEX, RTSP URL, OR VIDEO PATH)</span>
-            <textarea name="sources" id="live-sources" placeholder="0&#10;rtsp://user:pass@192.168.1.20:554/stream1&#10;results/video-demos/towncentre-reid-v1/annotated_towncentre_secap_reid.mp4"></textarea>
-          </label>
-
-          <div id="live-gallery-fields" class="form-row cols-2 hidden">
+        <form id="search-form" class="form-stack" novalidate>
+          <div class="form-row search-main" id="search-upload-row">
             <label class="field">
-              <span class="field-label">TARGET GALLERY IMAGES</span>
-              <input type="file" name="gallery_files" id="live-gallery-files" accept="image/*" multiple>
+              <span>Query images</span>
+              <input type="file" name="query_files" id="search-query-files" accept="image/*" multiple>
             </label>
             <label class="field">
-              <span class="field-label">OR LOCAL GALLERY PATH</span>
-              <input type="text" name="gallery_path" id="live-gallery-path" placeholder="/path/to/gallery">
+              <span>Gallery images</span>
+              <div class="file-row">
+                <input type="file" name="gallery_files" id="search-gallery-files" accept="image/*" multiple>
+                <button class="btn-secondary" id="gallery-folder-btn" type="button">Folder</button>
+                <input type="file" id="gallery-folder-input" webkitdirectory multiple hidden>
+              </div>
             </label>
+            <label class="field">
+              <span>Top-K</span>
+              <input name="top_k" type="number" value="10" min="1" max="50">
+            </label>
+            <label class="field">
+              <span>Max gallery</span>
+              <input name="max_gallery" type="number" value="2000" min="1" max="50000">
+            </label>
+            <button type="submit" id="search-submit">Run search</button>
           </div>
 
-          <div class="check-row">
-            <label class="check-toggle" id="shared-bank-wrap">
-              <input type="checkbox" name="shared_bank" id="live-shared-bank">
-              <span>Share identity bank across cameras</span>
+          <div class="form-row search-main hidden" id="search-path-row">
+            <label class="field">
+              <span>Query path</span>
+              <input type="text" name="query_path" id="search-query-path" placeholder="/path/to/query_images">
             </label>
-            <label class="check-toggle">
-              <input type="checkbox" name="loop_video" id="live-loop-video" checked>
-              <span>Loop local video files</span>
+            <label class="field">
+              <span>Gallery folder</span>
+              <input type="text" name="gallery_path" id="search-gallery-path" placeholder="/path/to/gallery_folder">
             </label>
-          </div>
-
-          <details class="advanced-box">
-            <summary>Advanced stream parameters <span>▾</span></summary>
-            <div class="form-row cols-3">
-              <label class="field">
-                <span class="field-label">SIM THRESHOLD</span>
-                <input name="sim_threshold" type="number" step="0.02" min="0.05" max="0.99" value="0.38">
-              </label>
-              <label class="field">
-                <span class="field-label">YOLO CONF</span>
-                <input name="det_conf" type="number" step="0.05" min="0.05" max="0.95" value="0.25">
-              </label>
-              <label class="field">
-                <span class="field-label">MIN BOX PX</span>
-                <input name="min_box_px" type="number" min="8" max="512" value="24">
-              </label>
-            </div>
-          </details>
-
-          <div>
-            <button type="submit" id="live-submit"><span>Open live camera(s)</span> <b>↗</b></button>
+            <label class="field">
+              <span>Top-K</span>
+              <input name="top_k_path" type="number" value="10" min="1" max="50">
+            </label>
+            <label class="field">
+              <span>Max gallery</span>
+              <input name="max_gallery_path" type="number" value="2000" min="1" max="50000">
+            </label>
+            <button type="submit">Run search</button>
           </div>
         </form>
 
-        <div class="status-bar" id="live-status">Each live stream runs on its own thread with automatic reconnect handling and per-camera stop/snapshot/reset controls.</div>
-        <div id="live-error" class="alert-box hidden" role="alert"></div>
+        <div class="status-line" id="search-status">Select query and gallery images to search.</div>
+        <div id="search-error" class="alert hidden" role="alert"></div>
+        <div id="search-results" class="retrieval-results"></div>
       </section>
-    </div>
 
-    <!-- Active Live Camera Wall Grid -->
-    <div id="streams" class="streams"></div>
+      <!-- Video + Live -->
+      <div class="two-up">
+        <section id="video" class="section">
+          <div class="section-head">
+            <h2>Video analysis</h2>
+            <label class="inline-select">
+              <span>Model</span>
+              <select id="video-model" name="model">
+                <option value="cargo">CARGO</option>
+                <option value="lagper">LAGPeR</option>
+              </select>
+            </label>
+          </div>
 
-    <!-- ================================================================
-         04 / MULTI-TASK QUEUE & ACTIVITY CENTER
-         ================================================================ -->
-    <section id="tasks" class="panel">
-      <div class="panel-head">
-        <div>
-          <p class="eyebrow">W4 / MULTI-TASK ACTIVITY CENTER</p>
-          <h2>Task queue &amp; history</h2>
-          <p>Monitor all queued, running, completed, and failed tasks in one place. Click Inspect on any retrieval or video task to view its output.</p>
-        </div>
-        <div class="head-actions">
-          <button class="danger-btn btn-sm" id="stop-all-btn" type="button">Stop all active</button>
-          <button class="secondary btn-sm" id="clear-finished-btn" type="button">Clear finished</button>
-        </div>
+          <form id="video-form" class="form-stack" novalidate>
+            <div class="segmented" data-toggle-group="video-mode" role="tablist" aria-label="Video mode">
+              <button type="button" class="active" data-value="tracking">Tracking</button>
+              <button type="button" data-value="gallery">Gallery Re-ID</button>
+            </div>
+
+            <div class="form-row video-main">
+              <label class="field">
+                <span>Video file(s)</span>
+                <input type="file" name="video_file" id="video-file-input" accept="video/*" multiple>
+              </label>
+              <button type="submit" id="video-submit">Queue video</button>
+            </div>
+
+            <label class="field">
+              <span>Or local video paths (one per line)</span>
+              <textarea name="video_paths" id="video-paths-input" rows="2" placeholder="/path/to/clip.mp4"></textarea>
+            </label>
+
+            <div id="video-gallery-fields" class="form-row cols-2 hidden">
+              <label class="field">
+                <span>Gallery images</span>
+                <input type="file" name="gallery_files" id="video-gallery-files" accept="image/*" multiple>
+              </label>
+              <label class="field">
+                <span>Or local gallery path</span>
+                <input type="text" name="gallery_path" id="video-gallery-path" placeholder="/path/to/gallery">
+              </label>
+            </div>
+
+            <details class="advanced">
+              <summary>Parameters</summary>
+              <div class="form-row cols-3">
+                <label class="field">
+                  <span>Sim threshold</span>
+                  <input name="sim_threshold" type="number" step="0.02" min="0.05" max="0.99" value="0.38">
+                </label>
+                <label class="field">
+                  <span>YOLO conf</span>
+                  <input name="det_conf" type="number" step="0.05" min="0.05" max="0.95" value="0.25">
+                </label>
+                <label class="field">
+                  <span>Frame stride</span>
+                  <input name="frame_stride" type="number" min="1" max="30" value="1">
+                </label>
+                <label class="field">
+                  <span>Max frames (0=all)</span>
+                  <input name="max_frames" type="number" min="0" max="200000" value="0">
+                </label>
+                <label class="field">
+                  <span>Min box px</span>
+                  <input name="min_box_px" type="number" min="8" max="512" value="24">
+                </label>
+              </div>
+            </details>
+          </form>
+
+          <div class="status-line" id="video-status">Upload videos or enter local paths.</div>
+          <div id="video-error" class="alert hidden" role="alert"></div>
+          <div id="video-theater" class="video-theater hidden"></div>
+        </section>
+
+        <section id="live" class="section">
+          <div class="section-head">
+            <h2>Live cameras</h2>
+            <div class="head-controls">
+              <button class="btn-secondary btn-sm" id="scan-cameras" type="button">Scan webcams</button>
+              <label class="inline-select">
+                <span>Model</span>
+                <select id="live-model" name="model">
+                  <option value="cargo">CARGO</option>
+                  <option value="lagper">LAGPeR</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div id="camera-list" class="camera-list">
+            <span class="muted">Click Scan webcams to list attached devices.</span>
+          </div>
+
+          <form id="live-form" class="form-stack" novalidate>
+            <div class="segmented" data-toggle-group="live-mode" role="tablist" aria-label="Live mode">
+              <button type="button" class="active" data-value="tracking">Tracking</button>
+              <button type="button" data-value="gallery">Gallery Re-ID</button>
+            </div>
+
+            <label class="field">
+              <span>Sources (one per line: webcam index, RTSP URL, or video path)</span>
+              <textarea name="sources" id="live-sources" rows="3" placeholder="0&#10;rtsp://user:pass@192.168.1.20:554/stream1"></textarea>
+            </label>
+
+            <div id="live-gallery-fields" class="form-row cols-2 hidden">
+              <label class="field">
+                <span>Gallery images</span>
+                <input type="file" name="gallery_files" id="live-gallery-files" accept="image/*" multiple>
+              </label>
+              <label class="field">
+                <span>Or local gallery path</span>
+                <input type="text" name="gallery_path" id="live-gallery-path" placeholder="/path/to/gallery">
+              </label>
+            </div>
+
+            <div class="check-row">
+              <label class="check" id="shared-bank-wrap">
+                <input type="checkbox" name="shared_bank" id="live-shared-bank">
+                <span>Share ID bank across cameras</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" name="loop_video" id="live-loop-video" checked>
+                <span>Loop video files</span>
+              </label>
+            </div>
+
+            <details class="advanced">
+              <summary>Parameters</summary>
+              <div class="form-row cols-3">
+                <label class="field">
+                  <span>Sim threshold</span>
+                  <input name="sim_threshold" type="number" step="0.02" min="0.05" max="0.99" value="0.38">
+                </label>
+                <label class="field">
+                  <span>YOLO conf</span>
+                  <input name="det_conf" type="number" step="0.05" min="0.05" max="0.95" value="0.25">
+                </label>
+                <label class="field">
+                  <span>Min box px</span>
+                  <input name="min_box_px" type="number" min="8" max="512" value="24">
+                </label>
+              </div>
+            </details>
+
+            <div>
+              <button type="submit" id="live-submit">Start stream</button>
+            </div>
+          </form>
+
+          <div class="status-line" id="live-status">Streams run independently with stop, snapshot, and ID reset controls.</div>
+          <div id="live-error" class="alert hidden" role="alert"></div>
+        </section>
       </div>
 
-      <div class="task-toolbar">
-        <div class="segmented" data-toggle-group="task-filter" role="tablist" aria-label="Filter tasks">
-          <button type="button" class="active" data-value="all">All</button>
-          <button type="button" data-value="active">Active</button>
-          <button type="button" data-value="complete">Complete</button>
-          <button type="button" data-value="issue">Failed / Stopped</button>
-        </div>
-        <span class="pill" id="task-summary-pill">0 tasks</span>
-      </div>
+      <div id="streams" class="streams"></div>
 
-      <div id="task-list" class="task-list">
-        <div class="task-empty">No tasks submitted yet. Launch a gallery retrieval, video annotation, or live camera stream above.</div>
-      </div>
-    </section>
+      <!-- Tasks -->
+      <section id="tasks" class="section">
+        <div class="section-head">
+          <h2>Tasks</h2>
+          <div class="head-controls">
+            <button class="btn-danger btn-sm" id="stop-all-btn" type="button">Stop all</button>
+            <button class="btn-secondary btn-sm" id="clear-finished-btn" type="button">Clear finished</button>
+          </div>
+        </div>
+
+        <div class="task-toolbar">
+          <div class="segmented" data-toggle-group="task-filter" role="tablist" aria-label="Filter tasks">
+            <button type="button" class="active" data-value="all">All</button>
+            <button type="button" data-value="active">Active</button>
+            <button type="button" data-value="complete">Complete</button>
+            <button type="button" data-value="issue">Failed / Stopped</button>
+          </div>
+          <span class="tag" id="task-summary-pill">0 tasks</span>
+        </div>
+
+        <div id="task-list" class="task-list">
+          <div class="empty">No tasks yet.</div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -548,7 +454,7 @@
       <img id="lightbox-img" src="" alt="Preview">
       <div class="lightbox-bar">
         <span id="lightbox-caption"></span>
-        <button class="secondary btn-sm" id="lightbox-close" type="button">Close (Esc)</button>
+        <button class="btn-secondary btn-sm" id="lightbox-close" type="button">Close</button>
       </div>
     </div>
   </div>
