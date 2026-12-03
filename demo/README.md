@@ -1,33 +1,40 @@
-# SeCap CARGO web demo
+# SeCap Re-ID Command Center (Local Web Demo)
 
-This folder contains a local browser-based ReID workbench and a separate reproduced-results page.
+This folder contains a local, zero-extra-dependency multi-task browser workbench (`demo/app.py` + `demo/web/`), a unified reproduced-results dashboard (`/results.html`), and direct serving of the curated H.264 video showcase (`/demos/index.html`).
 
-The workbench has three modes:
+## Key capabilities
 
-- **Gallery retrieval:** enter a query image/directory and gallery directory; it ranks the ten closest gallery images for every query.
-- **Video annotation:** enter a local video path and gallery directory; it writes an annotated MP4 with person boxes, nearest gallery label, similarity, and live FPS.
-- **Live multi-camera ReID:** provide one webcam index, video path, or RTSP URL per line and view the annotated streams in the browser.
+- **Multi-task queue & activity center (`/api/tasks`):** Run gallery retrieval, batch video annotation, and multiple live camera streams concurrently on a bounded background worker pool (`--workers`, default `2`) + dedicated live stream threads. Supports cooperative cancellation (`Stop` / `Stop all active`), progress & ETA tracking, task history filtering, and cleanup (`Clear finished` / `DELETE /api/tasks/<id>`).
+- **Gallery retrieval & model comparison:** Upload images/folders or pass local server paths. Choose `CARGO`, `LAGPeR`, or **Compare CARGO vs LAGPeR** side by side with visual thumbnail grids, similarity bars, lightbox inspection, and JSON report export.
+- **Batch video analysis:** Upload multiple videos or pass local paths in either **Self-contained tracking** (EMA + multi-view bank + IoU continuity) or **Gallery-guided Re-ID** mode. Configurable similarity threshold, YOLO confidence, frame stride, max frames, and min box size. Outputs H.264 (`yuv420p` + `+faststart`) MP4s played inline via HTTP `Range` streaming, plus per-video JSON analytics.
+- **Live multi-camera wall:** Auto-scan local webcams or open multiple RTSP / local video feeds at once, with optional **Shared cross-camera identity bank**, auto-reconnect on dropped frames, per-camera JPEG snapshots, live ID-bank reset, and per-stream stop controls.
+- **Structured exception handling:** Consistent JSON error contracts (`{ ok, code, error, hint }`) across validation, missing checkpoints, unreadable media/streams, CUDA OOM auto-batch-backoff, and FFmpeg fallback—surfaced cleanly in inline alerts and toast notifications.
 
-It uses the exact `CARGO/model_best.pth` checkpoint supplied in `training_artifacts.zip` (best evaluation at epoch 60; overall Rank-1 61.54 and mAP 54.26). The checkpoint is deliberately not versioned in Git; extract it from the supplied archive instead:
+## Setup & run
+
+Model checkpoints are deliberately excluded from Git. Extract both reproduced checkpoints (`CARGO` and `LAGPeR`) from the archive (or let `demo/app.py` auto-detect `checkpoints/CARGO/` and `checkpoints/LAGPeR/`):
 
 ```bash
-python demo/setup_artifacts.py
+uv run python demo/setup_artifacts.py
 ```
 
-Install and run through the project UV environment:
+Install dependencies and launch the server:
 
 ```bash
 uv sync
-uv run python demo/app.py --host 0.0.0.0 --port 8000
+uv run python demo/app.py --host 0.0.0.0 --port 8000 --workers 2
 ```
 
-For a non-default checkpoint or detector, use `--config`, `--checkpoint`, and
-`--detector`. The detector weights are downloaded by Ultralytics on first use.
-All paths and output videos stay on the local machine (`demo/outputs/`).
+Open `http://localhost:8000` (or `http://localhost:8000/results.html` for reproduced metrics and `/demos/index.html` for the curated video showcase).
 
-The runtime dependencies are maintained in the project manifest with `uv add torch numpy pillow yacs pyyaml termcolor`. Open `http://localhost:8000`. The model loads only on the first comparison. GPU is used when PyTorch detects CUDA; otherwise the same checkpoint runs on CPU, with slower first inference.
+### CLI flags
 
-The **Reproduced results** page records the supplied CARGO and LAGPeR best-checkpoint evaluations. It explicitly avoids treating the two datasets as a common leaderboard.
+- `--host` / `--port` — bind address (default `127.0.0.1:8000`)
+- `--workers` — concurrent offline worker threads for retrieval & batch video jobs (default `2`)
+- `--cargo-config`, `--cargo-checkpoint`, `--lagper-config`, `--lagper-checkpoint` — custom checkpoint paths
+- `--detector` — Ultralytics YOLO weights (default `yolo11n.pt`)
+
+All uploads, thumbnails, reports, and annotated videos remain local under `demo/outputs/tasks/`.
 
 ---
 

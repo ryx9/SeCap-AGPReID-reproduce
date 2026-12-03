@@ -1,21 +1,381 @@
 <!doctype html>
-<html lang="en"><head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#08110d"><title>SeCap · ReID Command Center</title>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#07110d">
+  <title>SeCap · Re-ID Command Center</title>
   <link rel="stylesheet" href="/styles.css">
-</head><body>
+</head>
+<body>
   <aside class="sidebar">
-    <a class="brand" href="#top"><span class="brand-mark">S</span><span>SeCap<em>Lab</em></span></a>
-    <p class="side-copy">A local command center for aerial–ground person re-identification.</p>
-    <div class="runtime"><span class="pulse"></span><div><small>LOCAL RUNTIME</small><b id="health">Checking models…</b></div></div>
-    <nav><a href="#search"><span>01</span> Gallery retrieval</a><a href="#video"><span>02</span> Video analysis</a><a href="#live"><span>03</span> Live cameras</a></nav>
-    <div class="side-footer"><b>Private by design.</b><small>Media and embeddings remain on this machine.</small></div>
+    <a class="brand" href="#top">
+      <span class="brand-mark">S</span>
+      <span>SeCap<em>Lab</em></span>
+    </a>
+    <p class="side-copy">Local multi-task command center for aerial–ground person re-identification across galleries, batch videos, and live camera walls.</p>
+
+    <div class="runtime" id="runtime-card">
+      <span class="pulse" id="runtime-pulse"></span>
+      <div class="runtime-body">
+        <small>LOCAL RUNTIME</small>
+        <b id="health-summary">Connecting to server…</b>
+        <div class="runtime-pills" id="runtime-pills"></div>
+      </div>
+    </div>
+
+    <nav class="side-nav" aria-label="Workspace sections">
+      <a href="#search" class="active">
+        <span class="nav-left"><span class="num">01</span> Gallery retrieval</span>
+      </a>
+      <a href="#video">
+        <span class="nav-left"><span class="num">02</span> Video analysis</span>
+      </a>
+      <a href="#live">
+        <span class="nav-left"><span class="num">03</span> Live camera wall</span>
+      </a>
+      <a href="#tasks">
+        <span class="nav-left"><span class="num">04</span> Multi-task queue</span>
+        <span class="nav-badge empty" id="nav-active-badge">0</span>
+      </a>
+      <div class="nav-divider"></div>
+      <a href="/results.html">
+        <span class="nav-left"><span class="num">↗</span> Reproduced results</span>
+      </a>
+      <a href="/demos/index.html" target="_blank" rel="noopener">
+        <span class="nav-left"><span class="num">↗</span> Curated video showcase</span>
+      </a>
+    </nav>
+
+    <div class="side-footer">
+      <b>Private &amp; local-first.</b>
+      <small>All uploads, embeddings, and annotated videos stay on this machine under <code>demo/outputs/</code>.</small>
+    </div>
   </aside>
+
   <main id="top">
-    <header class="hero"><div><p class="eyebrow">PERSON RE-IDENTIFICATION / LOCAL INFERENCE</p><h1>Find the signal<br>across every view.</h1><p class="hero-copy">Search a curated gallery, annotate recorded footage, or maintain local identities across live camera streams.</p></div><div class="hero-card"><small>ACTIVE SYSTEM</small><div class="model-orbit"><i></i><i></i><strong>2</strong></div><b>Two reproduced checkpoints</b><p>CARGO and LAGPeR are ready to select per task.</p></div></header>
-    <section id="search" class="panel retrieval"><div class="panel-head"><div><p class="eyebrow">01 / IMAGE RETRIEVAL</p><h2>Search a gallery</h2><p>Rank the nearest identities for one or more query images.</p></div><label class="model-select">MODEL <select name="model"><option value="cargo">CARGO checkpoint</option><option value="lagper">LAGPeR checkpoint</option></select></label></div><form id="search-form" class="form-grid search-grid"><label><span>QUERY IMAGES</span><input type="file" name="query_files" accept="image/*" multiple required></label><label><span>GALLERY IMAGES</span><div class="file-row"><input type="file" name="gallery_files" accept="image/*" multiple required><button class="secondary folder-btn" id="gallery-folder-btn" type="button" title="Choose a folder of gallery images">Folder</button><input type="file" id="gallery-folder-input" webkitdirectory multiple hidden></div></label><label><span>MAX IMAGES</span><input name="max_gallery" type="number" value="2000" min="1"></label><button><span>Rank identities</span><b>↗</b></button></form><p class="status" id="search-status">Choose query and gallery images to begin a retrieval run.</p><div id="matches" class="matches"></div></section>
-    <div class="two-up"><section id="video" class="panel compact"><div class="panel-head"><div><p class="eyebrow">02 / VIDEO REID</p><h2>Analyze footage</h2><p>Detect people and maintain local identities over time.</p></div><label class="model-select">MODEL <select name="model"><option value="cargo">CARGO</option><option value="lagper">LAGPeR</option></select></label></div><form id="video-form" class="form-grid"><label><span>VIDEO FILE</span><input type="file" name="video_file" accept="video/*" required></label><button><span>Generate annotated video</span><b>↗</b></button></form><p class="status" id="video-status">No gallery required. Each person starts as a local identity.</p></section>
-    <section id="live" class="panel compact"><div class="panel-head"><div><p class="eyebrow">03 / LIVE REID</p><h2>Camera wall</h2><p>Stream several local or RTSP sources at once.</p></div><button class="secondary" id="scan" type="button">Scan webcams</button></div><div id="camera-list" class="camera-list"><span>Attached webcams have not been scanned.</span></div><form id="live-form" class="form-grid live-grid"><label><span>SOURCES / ONE PER LINE</span><textarea name="sources" placeholder="0&#10;1&#10;rtsp://camera/stream" required></textarea></label><label class="model-select">MODEL <select name="model"><option value="cargo">CARGO</option><option value="lagper">LAGPeR</option></select></label><button><span>Open live wall</span><b>↗</b></button></form><p class="status" id="live-status">The camera wall assigns local Person IDs independently per source.</p></section></div>
+    <div id="global-alert" class="alert-box hidden" role="alert"></div>
+
+    <header class="hero">
+      <div>
+        <p class="eyebrow">PERSON RE-IDENTIFICATION / MULTI-TASK LOCAL WORKBENCH</p>
+        <h1>Find the signal<br>across every view.</h1>
+        <p class="hero-copy">Queue concurrent gallery searches, compare CARGO vs LAGPeR side by side, annotate batches of CCTV/drone videos, or maintain identities across a live multi-camera wall.</p>
+      </div>
+      <div class="hero-card">
+        <small>LIVE SYSTEM TELEMETRY</small>
+        <div class="hero-stats">
+          <div class="hero-stat">
+            <strong id="stat-active">0</strong>
+            <span>Active</span>
+          </div>
+          <div class="hero-stat">
+            <strong id="stat-complete">0</strong>
+            <span>Done</span>
+          </div>
+          <div class="hero-stat">
+            <strong id="stat-models">0/2</strong>
+            <span>Ready</span>
+          </div>
+        </div>
+        <p id="hero-device-note">Probing PyTorch device, FFmpeg encoder, and checkpoint availability…</p>
+      </div>
+    </header>
+
+    <!-- ================================================================
+         01 / GALLERY RETRIEVAL
+         ================================================================ -->
+    <section id="search" class="panel">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">01 / IMAGE RETRIEVAL</p>
+          <h2>Search &amp; compare a gallery</h2>
+          <p>Rank nearest identities for one or more queries, with thumbnail previews and optional CARGO vs LAGPeR side-by-side comparison.</p>
+        </div>
+        <div class="head-actions">
+          <div class="segmented" data-toggle-group="search-input" role="tablist" aria-label="Search input mode">
+            <button type="button" class="active" data-value="upload">Upload files</button>
+            <button type="button" data-value="path">Local server path</button>
+          </div>
+          <label class="model-select">
+            <span>MODEL</span>
+            <select id="search-model" name="model">
+              <option value="cargo">CARGO checkpoint</option>
+              <option value="lagper">LAGPeR checkpoint</option>
+              <option value="both">Compare CARGO vs LAGPeR</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <form id="search-form" class="form-stack" novalidate>
+        <div class="form-row search-main" id="search-upload-row">
+          <label class="field">
+            <span class="field-label">QUERY IMAGES</span>
+            <input type="file" name="query_files" id="search-query-files" accept="image/*" multiple>
+          </label>
+          <label class="field">
+            <span class="field-label">GALLERY IMAGES OR FOLDER</span>
+            <div class="file-row">
+              <input type="file" name="gallery_files" id="search-gallery-files" accept="image/*" multiple>
+              <button class="secondary" id="gallery-folder-btn" type="button" title="Select an entire folder of gallery images">Folder</button>
+              <input type="file" id="gallery-folder-input" webkitdirectory multiple hidden>
+            </div>
+          </label>
+          <label class="field">
+            <span class="field-label">TOP-K</span>
+            <input name="top_k" type="number" value="10" min="1" max="50">
+          </label>
+          <label class="field">
+            <span class="field-label">MAX GALLERY</span>
+            <input name="max_gallery" type="number" value="2000" min="1" max="50000">
+          </label>
+          <button type="submit" id="search-submit"><span>Queue search</span> <b>↗</b></button>
+        </div>
+
+        <div class="form-row search-main hidden" id="search-path-row">
+          <label class="field">
+            <span class="field-label">LOCAL QUERY FILE OR FOLDER</span>
+            <input type="text" name="query_path" id="search-query-path" placeholder="/path/to/query_images">
+          </label>
+          <label class="field">
+            <span class="field-label">LOCAL GALLERY FOLDER</span>
+            <input type="text" name="gallery_path" id="search-gallery-path" placeholder="/path/to/gallery_folder">
+          </label>
+          <label class="field">
+            <span class="field-label">TOP-K</span>
+            <input name="top_k_path" type="number" value="10" min="1" max="50">
+          </label>
+          <label class="field">
+            <span class="field-label">MAX GALLERY</span>
+            <input name="max_gallery_path" type="number" value="2000" min="1" max="50000">
+          </label>
+          <button type="submit"><span>Queue search</span> <b>↗</b></button>
+        </div>
+      </form>
+
+      <div class="status-bar" id="search-status">Choose query and gallery images (or switch to local server paths) to launch a background retrieval task.</div>
+      <div id="search-error" class="alert-box hidden" role="alert"></div>
+      <div id="search-results" class="retrieval-results"></div>
+    </section>
+
+    <!-- ================================================================
+         02 / VIDEO ANALYSIS & 03 / LIVE CAMERA WALL
+         ================================================================ -->
+    <div class="two-up">
+      <section id="video" class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">02 / BATCH VIDEO RE-ID</p>
+            <h2>Analyze recorded footage</h2>
+            <p>Queue one or multiple videos concurrently in self-contained tracking mode or gallery-guided identification mode.</p>
+          </div>
+          <label class="model-select">
+            <span>MODEL</span>
+            <select id="video-model" name="model">
+              <option value="cargo">CARGO</option>
+              <option value="lagper">LAGPeR</option>
+            </select>
+          </label>
+        </div>
+
+        <form id="video-form" class="form-stack" novalidate>
+          <div class="head-actions">
+            <div class="segmented" data-toggle-group="video-mode" role="tablist" aria-label="Video Re-ID mode">
+              <button type="button" class="active" data-value="tracking">Self-contained tracking</button>
+              <button type="button" data-value="gallery">Gallery-guided Re-ID</button>
+            </div>
+          </div>
+
+          <div class="form-row video-main">
+            <label class="field">
+              <span class="field-label">UPLOAD VIDEO FILE(S)</span>
+              <input type="file" name="video_file" id="video-file-input" accept="video/*" multiple>
+            </label>
+            <button type="submit" id="video-submit"><span>Queue video(s)</span> <b>↗</b></button>
+          </div>
+
+          <label class="field">
+            <span class="field-label">OR LOCAL SERVER VIDEO PATHS (ONE PER LINE)</span>
+            <textarea name="video_paths" id="video-paths-input" rows="2" style="min-height:62px" placeholder="/path/to/cctv_clip.mp4"></textarea>
+          </label>
+
+          <div id="video-gallery-fields" class="form-row cols-2 hidden">
+            <label class="field">
+              <span class="field-label">TARGET GALLERY IMAGES</span>
+              <input type="file" name="gallery_files" id="video-gallery-files" accept="image/*" multiple>
+            </label>
+            <label class="field">
+              <span class="field-label">OR LOCAL GALLERY PATH</span>
+              <input type="text" name="gallery_path" id="video-gallery-path" placeholder="/path/to/gallery">
+            </label>
+          </div>
+
+          <details class="advanced-box">
+            <summary>Advanced detection &amp; Re-ID parameters <span>▾</span></summary>
+            <div class="form-row cols-3">
+              <label class="field">
+                <span class="field-label">SIM THRESHOLD</span>
+                <input name="sim_threshold" type="number" step="0.02" min="0.05" max="0.99" value="0.38">
+              </label>
+              <label class="field">
+                <span class="field-label">YOLO CONF</span>
+                <input name="det_conf" type="number" step="0.05" min="0.05" max="0.95" value="0.25">
+              </label>
+              <label class="field">
+                <span class="field-label">FRAME STRIDE</span>
+                <input name="frame_stride" type="number" min="1" max="30" value="1">
+              </label>
+              <label class="field">
+                <span class="field-label">MAX FRAMES (0=ALL)</span>
+                <input name="max_frames" type="number" min="0" max="200000" value="0">
+              </label>
+              <label class="field">
+                <span class="field-label">MIN BOX PX</span>
+                <input name="min_box_px" type="number" min="8" max="512" value="24">
+              </label>
+            </div>
+          </details>
+        </form>
+
+        <div class="status-bar" id="video-status">Upload one or more videos or paste local paths. Completed outputs play inline below with H.264 Range seeking.</div>
+        <div id="video-error" class="alert-box hidden" role="alert"></div>
+        <div id="video-theater" class="video-theater hidden"></div>
+      </section>
+
+      <section id="live" class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">03 / LIVE MULTI-CAMERA WALL</p>
+            <h2>Live camera streams</h2>
+            <p>Run multiple webcams, RTSP feeds, or looping test clips simultaneously—optionally sharing one cross-camera Person ID bank.</p>
+          </div>
+          <div class="head-actions">
+            <button class="secondary btn-sm" id="scan-cameras" type="button">Scan webcams</button>
+            <label class="model-select">
+              <span>MODEL</span>
+              <select id="live-model" name="model">
+                <option value="cargo">CARGO</option>
+                <option value="lagper">LAGPeR</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div id="camera-list" class="camera-list">
+          <span>Attached webcams have not been scanned yet.</span>
+        </div>
+
+        <form id="live-form" class="form-stack" novalidate>
+          <div class="head-actions">
+            <div class="segmented" data-toggle-group="live-mode" role="tablist" aria-label="Live Re-ID mode">
+              <button type="button" class="active" data-value="tracking">Local / Cross-cam IDs</button>
+              <button type="button" data-value="gallery">Gallery-guided Re-ID</button>
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="field-label">CAMERA SOURCES (ONE PER LINE: WEBCAM INDEX, RTSP URL, OR VIDEO PATH)</span>
+            <textarea name="sources" id="live-sources" placeholder="0&#10;rtsp://user:pass@192.168.1.20:554/stream1&#10;results/video-demos/towncentre-reid-v1/annotated_towncentre_secap_reid.mp4"></textarea>
+          </label>
+
+          <div id="live-gallery-fields" class="form-row cols-2 hidden">
+            <label class="field">
+              <span class="field-label">TARGET GALLERY IMAGES</span>
+              <input type="file" name="gallery_files" id="live-gallery-files" accept="image/*" multiple>
+            </label>
+            <label class="field">
+              <span class="field-label">OR LOCAL GALLERY PATH</span>
+              <input type="text" name="gallery_path" id="live-gallery-path" placeholder="/path/to/gallery">
+            </label>
+          </div>
+
+          <div class="check-row">
+            <label class="check-toggle" id="shared-bank-wrap">
+              <input type="checkbox" name="shared_bank" id="live-shared-bank">
+              <span>Share identity bank across cameras</span>
+            </label>
+            <label class="check-toggle">
+              <input type="checkbox" name="loop_video" id="live-loop-video" checked>
+              <span>Loop local video files</span>
+            </label>
+          </div>
+
+          <details class="advanced-box">
+            <summary>Advanced stream parameters <span>▾</span></summary>
+            <div class="form-row cols-3">
+              <label class="field">
+                <span class="field-label">SIM THRESHOLD</span>
+                <input name="sim_threshold" type="number" step="0.02" min="0.05" max="0.99" value="0.38">
+              </label>
+              <label class="field">
+                <span class="field-label">YOLO CONF</span>
+                <input name="det_conf" type="number" step="0.05" min="0.05" max="0.95" value="0.25">
+              </label>
+              <label class="field">
+                <span class="field-label">MIN BOX PX</span>
+                <input name="min_box_px" type="number" min="8" max="512" value="24">
+              </label>
+            </div>
+          </details>
+
+          <div>
+            <button type="submit" id="live-submit"><span>Open live camera(s)</span> <b>↗</b></button>
+          </div>
+        </form>
+
+        <div class="status-bar" id="live-status">Each live stream runs on its own thread with automatic reconnect handling and per-camera stop/snapshot/reset controls.</div>
+        <div id="live-error" class="alert-box hidden" role="alert"></div>
+      </section>
+    </div>
+
+    <!-- Active Live Camera Wall Grid -->
     <div id="streams" class="streams"></div>
-  </main><script src="/app.js"></script>
-</body></html>
+
+    <!-- ================================================================
+         04 / MULTI-TASK QUEUE & ACTIVITY CENTER
+         ================================================================ -->
+    <section id="tasks" class="panel">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">04 / MULTI-TASK ACTIVITY CENTER</p>
+          <h2>Task queue &amp; history</h2>
+          <p>Monitor all queued, running, completed, and failed tasks in one place. Click Inspect on any retrieval or video task to view its output.</p>
+        </div>
+        <div class="head-actions">
+          <button class="danger-btn btn-sm" id="stop-all-btn" type="button">Stop all active</button>
+          <button class="secondary btn-sm" id="clear-finished-btn" type="button">Clear finished</button>
+        </div>
+      </div>
+
+      <div class="task-toolbar">
+        <div class="segmented" data-toggle-group="task-filter" role="tablist" aria-label="Filter tasks">
+          <button type="button" class="active" data-value="all">All</button>
+          <button type="button" data-value="active">Active</button>
+          <button type="button" data-value="complete">Complete</button>
+          <button type="button" data-value="issue">Failed / Stopped</button>
+        </div>
+        <span class="pill" id="task-summary-pill">0 tasks</span>
+      </div>
+
+      <div id="task-list" class="task-list">
+        <div class="task-empty">No tasks submitted yet. Launch a gallery retrieval, video annotation, or live camera stream above.</div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toasts" class="toast-stack" aria-live="polite"></div>
+
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="Preview">
+      <div class="lightbox-bar">
+        <span id="lightbox-caption"></span>
+        <button class="secondary btn-sm" id="lightbox-close" type="button">Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
