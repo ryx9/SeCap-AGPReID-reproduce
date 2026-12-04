@@ -18,10 +18,10 @@ full metrics in `multicam_trackbank_report.json`:
   - **SeCap-LAGPeR:** **73.69% Rank-1**, **83.44% Rank-5**, **78.62% mAP** (`C1 -> C6`: 76.31% R1 / 81.00% mAP)
   - **SeCap-CARGO:** **40.94% Rank-1**, **60.62% Rank-5**, **50.48% mAP**
 - **Online Multi-Camera Tracking (C1 + C6, 2 fps source):**
+  - **Shared TrackBank LAGPeR (`tau=0.66`):** **41.78% MTMC IDF1** (`C1`: 47.01%, `C6`: 42.74%), **59.61% X-Cam match**, **74.29% link precision** (502 IDs, 1,172 Re-ID recoveries, 76 consolidations)
+  - **Shared TrackBank CARGO (`tau=0.78`):** **31.43% MTMC IDF1** (`C1`: 45.87%, `C6`: 43.01%), **50.00% link precision** (vs. Legacy Greedy CARGO 27.99% MTMC IDF1 / 36.78% link precision)
+  - Legacy Greedy shared baseline (LAGPeR, `tau=0.58`): 40.27% MTMC IDF1, 59.02% X-Cam match, 68.31% link precision (370 IDs)
   - Independent ByteTrack: 24.53% MTMC IDF1, 0.0% cross-camera agreement (388 IDs)
-  - Shared TrackBank LAGPeR (`tau=0.72`): 27.96% MTMC IDF1, 22.49% X-Cam match, 44.12% link precision (252 IDs vs 304 GT)
-  - Shared TrackBank CARGO (`tau=0.72`): 20.85% MTMC IDF1, 3.18% X-Cam match, 21.43% link precision (177 IDs)
-  - Shared pure-appearance baseline (LAGPeR, `tau=0.58`): 40.27% MTMC IDF1, 59.02% X-Cam match, 68.31% link precision (370 IDs)
 
 ## TrackBank ground-truth benchmarks (`gt-trackbank-v1/`)
 

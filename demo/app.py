@@ -829,16 +829,22 @@ class TrackBank:
         *,
         sim_threshold: float = 0.38,
         iou_threshold: float = 0.25,
-        iou_min_sim: float = 0.18,
+        iou_min_sim: float | None = None,
         ema_update_threshold: float | None = None,
         max_spatial_age: int = 15,
         max_views: int = 16,
         min_confirm_frames: int = 3,
         max_tentative_age: int = 5,
+        allow_low_sim_view_update: bool = True,
     ) -> None:
         self.sim_threshold = float(sim_threshold)
         self.iou_threshold = float(iou_threshold)
-        self.iou_min_sim = float(min(iou_min_sim, max(0.12, sim_threshold - 0.16)))
+        if iou_min_sim is not None:
+            self.iou_min_sim = float(iou_min_sim)
+        elif self.sim_threshold <= 0.45:
+            self.iou_min_sim = float(min(0.18, max(0.12, self.sim_threshold - 0.16)))
+        else:
+            self.iou_min_sim = float(max(0.18, self.sim_threshold - 0.27))
         self.ema_update_threshold = (
             float(ema_update_threshold)
             if ema_update_threshold is not None
@@ -848,6 +854,7 @@ class TrackBank:
         self.max_views = max(4, int(max_views))
         self.min_confirm_frames = max(1, int(min_confirm_frames))
         self.max_tentative_age = max(2, int(max_tentative_age))
+        self.allow_low_sim_view_update = bool(allow_low_sim_view_update)
         self.refs: list[dict[str, Any]] = []
         self.tentatives: dict[str, list[dict[str, Any]]] = {}
         self.source_steps: dict[str, int] = {}
@@ -894,7 +901,7 @@ class TrackBank:
         top_v_mean = sum(top_k) / len(top_k)
         return max(
             0.45 * best_v + 0.35 * ema_sim + 0.20 * mean_sim,
-            0.55 * best_v + 0.45 * top_v_mean,
+            0.45 * best_v + 0.30 * top_v_mean + 0.25 * mean_sim,
             0.50 * ema_sim + 0.50 * mean_sim,
         )
 
@@ -943,7 +950,7 @@ class TrackBank:
                     top_m[:, ti] = top_vals.mean(dim=1)
 
             a = 0.45 * best_v + 0.35 * ema_s + 0.20 * mean_s
-            b = 0.55 * best_v + 0.45 * top_m
+            b = 0.45 * best_v + 0.30 * top_m + 0.25 * mean_s
             d = 0.50 * ema_s + 0.50 * mean_s
             res_single = torch_mod.maximum(a, d)
             res_multi = torch_mod.maximum(res_single, b)
@@ -1159,7 +1166,7 @@ class TrackBank:
                         strong_overlap = iou >= 0.45 and size_ratio >= 0.55 and sim >= max(0.10, self.iou_min_sim - 0.06)
                         normal_spatial = iou >= self.iou_threshold and size_ratio >= 0.45 and sim >= self.iou_min_sim
                         motion_bridge = (
-                            age <= 8
+                            age <= min(8, self.max_spatial_age)
                             and exp_iou >= 0.24
                             and norm_dist <= 0.90
                             and size_ratio >= 0.48
@@ -1182,6 +1189,7 @@ class TrackBank:
             # ------------------------------------------------------------------
             unmatched_dets = [di for di in range(n_det) if di not in assigned_det]
             unassigned_refs = [r for r in canonical_refs if r["id"] not in assigned_trk]
+            near_max_age = min(35, max(4, self.max_spatial_age * 2 + 5))
             if unmatched_dets and unassigned_refs:
                 sim_mat2 = self._app_sim_matrix([k_embs[di] for di in unmatched_dets], unassigned_refs, torch_mod)
                 cost2 = [[infeasible] * len(unassigned_refs) for _ in range(len(unmatched_dets))]
@@ -1201,7 +1209,7 @@ class TrackBank:
                             pbox_f = (float(pbox[0]), float(pbox[1]), float(pbox[2]), float(pbox[3]))
                             ndist = box_center_norm_dist(box_f, pbox_f)
                             sratio = box_size_ratio(box_f, pbox_f)
-                            if age <= 35 and ndist <= 1.8 and sratio >= 0.50:
+                            if age <= near_max_age and ndist <= 1.8 and sratio >= 0.50:
                                 near_bonus = 0.03
                                 local_th = max(0.28, self.sim_threshold - 0.05)
                         if sim >= local_th:
@@ -1227,7 +1235,11 @@ class TrackBank:
                 self._update_source_motion(trk, source_key, k_boxes[di], step)
                 trk["hits"] += 1
                 allow_smooth_turn_update = (
-                    is_pass1 and prev_iou >= 0.52 and peer_ious[di] < 0.18 and k_confs[di] >= 0.48
+                    self.allow_low_sim_view_update
+                    and is_pass1
+                    and prev_iou >= 0.52
+                    and peer_ious[di] < 0.18
+                    and k_confs[di] >= 0.48
                 )
                 if k_clean[di] and (sim >= self.ema_update_threshold or allow_smooth_turn_update):
                     self._add_view(trk, k_embs[di], torch_mod, weight=max(0.5, k_confs[di]))
@@ -1365,6 +1377,9 @@ class TrackBank:
                 should_promote = False
                 if cold_start and k_confs[di] >= 0.40:
                     should_promote = True
+                elif self.min_confirm_frames == 1:
+                    if k_confs[di] >= 0.40 or tent["hits"] >= 2:
+                        should_promote = True
                 else:
                     if best_inactive >= self.sim_threshold - 0.10 or tent["clean_hits"] == 0:
                         req_hits = self.min_confirm_frames + 2
@@ -1410,7 +1425,7 @@ class TrackBank:
             # ------------------------------------------------------------------
             # Pass 4: Online Non-Overlapping Identity Consolidation (Second-Chance Merge)
             # ------------------------------------------------------------------
-            merge_th = min(0.80, max(self.sim_threshold + 0.08, 0.48))
+            merge_th = min(0.92, max(self.sim_threshold + 0.08, 0.48))
             clean_active_list: list[tuple[int, int, float, bool, dict[str, Any]]] = []
             for di, (tid, sim, is_pass1) in list(assigned_det.items()):
                 if not k_clean[di]:
@@ -1462,7 +1477,10 @@ class TrackBank:
                             continue
                         if cand["id"] in assigned_trk or cand["id"] in trk["cannot_link"]:
                             continue
-                        c_sim = max(rm[ci], s_cand_trk[ci][ca_i], re_[ci], rk[ci])
+                        if self.allow_low_sim_view_update:
+                            c_sim = max(rm[ci], s_cand_trk[ci][ca_i], re_[ci], rk[ci])
+                        else:
+                            c_sim = max(rm[ci], s_cand_trk[ci][ca_i], 0.5 * (re_[ci] + rk[ci]))
                         if c_sim > best_score:
                             second_score = best_score
                             best_score = c_sim

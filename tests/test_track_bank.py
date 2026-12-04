@@ -228,6 +228,101 @@ class TestTrackBankReID(unittest.TestCase):
         self.assertEqual(bank.unique_count(), 0)
         self.assertEqual(bank.stats()["reid_recoveries"], 0)
 
+    def test_explicit_iou_min_sim_and_no_low_sim_update_prevents_low_fps_hijack(self):
+        bank = TrackBank(
+            sim_threshold=0.66,
+            iou_threshold=0.35,
+            iou_min_sim=0.52,
+            max_spatial_age=2,
+            max_views=6,
+            min_confirm_frames=1,
+            max_tentative_age=2,
+            allow_low_sim_view_update=False,
+        )
+        self.assertAlmostEqual(bank.iou_min_sim, 0.52, places=6)
+
+        e_alice = _unit_vec(80)
+        e_stranger = _blend(e_alice, _unit_vec(81), 0.25)
+        box = (120, 90, 190, 270)
+
+        hits1 = bank.assign([box], torch.stack([e_alice]), torch, source_key="C1", confs=[0.88])
+        self.assertEqual(hits1[0][1], "Person 1")
+
+        # Next 2-fps frame: stranger steps into the exact same box (IoU ~ 0.90) with low similarity
+        hits2 = bank.assign([(122, 91, 192, 271)], torch.stack([e_stranger]), torch, source_key="C1", confs=[0.85])
+        self.assertEqual(hits2[0][1], "Person 2")
+        self.assertEqual(bank.unique_count(), 2)
+        # Alice's view memory must remain pure (only 1 view, not polluted by stranger)
+        self.assertEqual(len(bank.refs[0]["views"]), 1)
+
+    def test_min_confirm_frames_one_links_immediately_across_cameras(self):
+        bank = TrackBank(
+            sim_threshold=0.62,
+            iou_threshold=0.35,
+            iou_min_sim=0.48,
+            max_spatial_age=2,
+            min_confirm_frames=1,
+            allow_low_sim_view_update=False,
+        )
+        e1 = _unit_vec(90)
+        e2 = _unit_vec(91)
+        e2_c6 = _blend(e2, _unit_vec(92), 0.78)
+
+        # Frame 0: Person 1 establishes non-cold-start state
+        bank.assign([(40, 80, 100, 240)], torch.stack([e1]), torch, source_key="C1", confs=[0.90])
+        self.assertEqual(bank.unique_count(), 1)
+
+        # Frame 1: Person 2 enters C1 and is simultaneously visible in C6
+        hits_c1 = bank.assign(
+            [(40, 80, 100, 240), (300, 80, 360, 240)],
+            torch.stack([e1, e2]),
+            torch,
+            source_key="C1",
+            confs=[0.90, 0.72],
+        )
+        self.assertEqual(hits_c1[1][1], "Person 2")
+        self.assertTrue(hits_c1[1][3])
+
+        hits_c6 = bank.assign(
+            [(520, 110, 580, 270)],
+            torch.stack([e2_c6]),
+            torch,
+            source_key="C6",
+            confs=[0.75],
+        )
+        self.assertEqual(hits_c6[0][1], "Person 2")
+        self.assertTrue(hits_c6[0][3])
+        self.assertEqual(bank.unique_count(), 2)
+
+    def test_vectorized_app_sim_matrix_matches_scalar_app_sim(self):
+        bank = TrackBank(sim_threshold=0.50, max_views=6)
+        e1 = _unit_vec(100)
+        e2 = _unit_vec(101)
+        e3 = _unit_vec(102)
+
+        # Create 3 confirmed tracks with 1, 2, and 4 views respectively
+        bank.assign(
+            [(10, 10, 70, 170), (200, 10, 260, 170), (400, 10, 460, 170)],
+            torch.stack([e1, e2, e3]),
+            torch,
+            confs=[0.90, 0.90, 0.90],
+        )
+        bank._add_view(bank.refs[1], _blend(e2, _unit_vec(103), 0.70), torch, weight=0.9)
+        for seed in (104, 105, 106):
+            bank._add_view(bank.refs[2], _blend(e3, _unit_vec(seed), 0.65), torch, weight=0.8)
+
+        queries = [
+            _blend(e1, _unit_vec(110), 0.75),
+            _blend(e2, _unit_vec(111), 0.60),
+            _blend(e3, _unit_vec(112), 0.80),
+            _unit_vec(113),
+        ]
+        mat = bank._app_sim_matrix(queries, bank.refs, torch)
+        for qi, q in enumerate(queries):
+            for ti, trk in enumerate(bank.refs):
+                expected = bank._app_sim(q, trk)
+                self.assertAlmostEqual(mat[qi][ti], expected, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

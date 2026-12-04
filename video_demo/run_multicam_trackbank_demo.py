@@ -50,7 +50,7 @@ try:
 except ImportError:
     _scipy_lsa = None
 
-TAU_SWEEP = [0.42, 0.50, 0.58, 0.65, 0.72]
+TAU_SWEEP = [0.54, 0.60, 0.66, 0.72, 0.78]
 
 # Distinct BGR palette shared identically across Cam A and Cam B for the same Person ID
 PALETTE = [
@@ -411,10 +411,13 @@ def run_shared_trackbank(
     """Run one shared TrackBank across both cameras at every synchronized timestamp."""
     bank = TrackBank(
         sim_threshold=sim_threshold,
-        iou_threshold=0.18,
-        max_spatial_age=10,
-        min_confirm_frames=2,
-        max_tentative_age=4,
+        iou_threshold=0.35,
+        iou_min_sim=max(0.42, sim_threshold - 0.14),
+        max_spatial_age=2,
+        max_views=6,
+        min_confirm_frames=1,
+        max_tentative_age=2,
+        allow_low_sim_view_update=False,
     )
     n_frames = len(frames_det_a)
     pred_a: dict[int, list[tuple[int, tuple[int, int, int, int]]]] = defaultdict(list)
@@ -731,7 +734,7 @@ def render_split_screen_video(
     writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (cw, ch))
 
     n_frames = len(frames)
-    best_kf, best_kf_score = None, -1
+    best_kf, best_kf_score = None, (-1, -1)
     kf_min = int(n_frames * 0.15)
 
     for fidx in range(n_frames):
@@ -807,22 +810,39 @@ def render_split_screen_video(
         (rw, _), _ = cv2.getTextSize(header_r, cv2.FONT_HERSHEY_SIMPLEX, 0.52, 1)
         cv2.putText(canvas, header_r, (cw - rw - 14, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (180, 195, 210), 1, cv2.LINE_AA)
 
-        # Bottom bar
-        shared_preview = ", ".join(f"P{p}" for p in shared_now[:10])
-        if len(shared_now) > 10:
-            shared_preview += f" (+{len(shared_now) - 10})"
-        bot_l = (
-            f"MTMC IDF1: {metrics['mtmc_idf1_pct']:.1f}%  |  X-Cam Match: {metrics['xcam_agreement_pct']:.1f}%  |  "
-            f"Shared now ({len(shared_now)}): {shared_preview or 'none'}"
-        )
+        # Bottom bar (dynamically fit shared IDs so left and right texts never collide)
         bot_r = "Same color + P# = same ID across views (green dot = GT verified)"
-        cv2.putText(canvas, bot_l, (14, top_h + ph + 27), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (235, 242, 248), 1, cv2.LINE_AA)
         (brw, _), _ = cv2.getTextSize(bot_r, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
+        max_bot_l_w = cw - brw - 42
+        bot_prefix = (
+            f"MTMC IDF1: {metrics['mtmc_idf1_pct']:.1f}%  |  X-Cam Match: {metrics['xcam_agreement_pct']:.1f}%  |  "
+            f"Shared now ({len(shared_now)}): "
+        )
+        if not shared_now:
+            bot_l = bot_prefix + "none"
+        else:
+            bot_l = bot_prefix + f"P{shared_now[0]}"
+            for k in range(len(shared_now), 0, -1):
+                preview = ", ".join(f"P{p}" for p in shared_now[:k])
+                if k < len(shared_now):
+                    preview += f" (+{len(shared_now) - k})"
+                cand_l = bot_prefix + preview
+                (blw, _), _ = cv2.getTextSize(cand_l, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+                if blw <= max_bot_l_w:
+                    bot_l = cand_l
+                    break
+        cv2.putText(canvas, bot_l, (14, top_h + ph + 27), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (235, 242, 248), 1, cv2.LINE_AA)
         cv2.putText(canvas, bot_r, (cw - brw - 14, top_h + ph + 27), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (160, 175, 190), 1, cv2.LINE_AA)
 
         writer.write(canvas)
-        if fidx >= kf_min and len(shared_now) > best_kf_score:
-            best_kf_score = len(shared_now)
+        gt_ok_now = sum(
+            1
+            for p in shared_now
+            if p in matched_a[fidx] and p in matched_b[fidx] and matched_a[fidx][p] == matched_b[fidx][p]
+        )
+        kf_score = (gt_ok_now, len(shared_now))
+        if fidx >= kf_min and (best_kf is None or kf_score > best_kf_score):
+            best_kf_score = kf_score
             best_kf = canvas.copy()
 
     writer.release()
